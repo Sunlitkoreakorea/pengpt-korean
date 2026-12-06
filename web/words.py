@@ -240,7 +240,7 @@ def pack(args):
 
 def bundle(args):
     from pen import fetch
-    arrays = {f"{name}/{k}": v for name in ("hand", "sketch", "words") for z in [np.load(fetch(getattr(args, name)))] for k, v in z.items()}
+    arrays = {f"{name}/{k}": v for name in ("hand", "sketch", "words") if getattr(args, name) for z in [np.load(fetch(getattr(args, name)))] for k, v in z.items()}
     np.savez_compressed(args.out, **arrays)
     print(f"{args.out}: {os.path.getsize(args.out) / 1e6:.1f} MB")
 
@@ -276,7 +276,7 @@ def main():
     a.add_argument("--out", default="words.npz")
     a = sub.add_parser("bundle")
     for name in ("hand", "sketch", "words"):
-        a.add_argument(f"--{name}", default=f"{name}.npz", help="downloaded from the GitHub release if it is not there")
+        a.add_argument(f"--{name}", default=f"{name}.npz", help="downloaded from the GitHub release if it is not there; '' leaves it out")
     a.add_argument("--out", default="web/pengpt.npz")
     args = p.parse_args()
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)

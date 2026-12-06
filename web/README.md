@@ -59,6 +59,11 @@ python web/words.py pack                                                 # words
 python web/words.py bundle                                               # web/pengpt.npz, from hand.npz, sketch.npz and words.npz
 ```
 
+A bundle may hold the handwriting model alone (`python web/words.py bundle --hand hand_ko.npz --sketch "" --words ""`): the page
+then hides the *draw* side. It lays words out with the gap the packed file names (`tools/pack.py --space`, 0.075 for the Korean
+model of `tools/korean.py`), 0.16 when it names none, and opens on the hand it names (`tools/pack.py --writer ko`), else `sam`,
+else the first. A model trained with `--jamo` is told each Hangul syllable as its letters, and the page tells it the same way.
+
 The released reader was tuned on prompts written this way, with the 400,000 COCO captions as `--captions` and the labels of Quick,
 Draw!, TU-Berlin and SEVA as `--labels`.
 

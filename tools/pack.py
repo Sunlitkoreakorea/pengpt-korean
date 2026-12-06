@@ -63,7 +63,7 @@ def with_plan(model, mats, plan):
     return saved
 
 
-def pack(checkpoint, out, bits=7.0, passes=24, compare=False):
+def pack(checkpoint, out, bits=7.0, passes=24, compare=False, space=None, layout=None, writer=None):
     device = P.resolve_device("auto")
     model, _, cfg, ckpt = P.load_for_sampling(checkpoint, device)
     test = P.create_datasets(cfg, merges=ckpt["merges"], sources=ckpt["sources"])[1]
@@ -86,7 +86,7 @@ def pack(checkpoint, out, bits=7.0, passes=24, compare=False):
     total = sum(p.numel() for p in mats.values())
     share = {b: sum(p.numel() for n, p in mats.items() if plan[n] == b) / total for b in TIERS}
     print("matrices by bits: " + ", ".join(f"{b}: {share[b]:.0%}" for b in TIERS))
-    pen.export(checkpoint, out, plan)
+    pen.export(checkpoint, out, plan, space, layout, writer)
     print(f"{out}: {os.path.getsize(out) / 1e6:.1f} MB")
     return plan
 
@@ -131,6 +131,10 @@ def main():
     p.add_argument("--out", default="hand.npz")
     p.add_argument("--bits", type=float, default=7.0)
     p.add_argument("--passes", type=int, default=24, help="held-out batches of 32 the choice is made on; as many again check it")
+    p.add_argument("--space", type=float, default=None, help="the gap between words, in the units of the ink, kept in the packed file for pen.py and the page to lay words out with; 0.16 when not given")
+    p.add_argument("--layout", default="", help="a JSON of how the writer sets words on a line (tools/korean.py layout), kept in the packed "
+                   "file for pen.py and the page")
+    p.add_argument("--writer", default="", help="the hand the page opens on, kept in the packed file; sam, or the first, when not given")
     p.add_argument("--compare", action="store_true", help="also score the same number of bits for every matrix")
     p.add_argument("--anonymous", action="store_true", help="give the writers five-character ids for names, in a shuffled order")
     p.add_argument("--keep", default="", help="with --anonymous, writers that keep their names, separated by commas")
@@ -139,7 +143,8 @@ def main():
     args = p.parse_args()
     if args.publish:
         return publish(args.checkpoint, args.publish, args.anonymous, args.keep.split(","))
-    pack(args.checkpoint, args.out, args.bits, args.passes, args.compare)
+    import json
+    pack(args.checkpoint, args.out, args.bits, args.passes, args.compare, args.space, json.load(open(args.layout)) if args.layout else None, args.writer)
     if args.anonymous:
         anonymous(args.out, args.keep.split(","))
 

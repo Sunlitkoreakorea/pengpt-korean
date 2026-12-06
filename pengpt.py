@@ -47,6 +47,7 @@ class DataConfig:
     min_strokes: int = 4
     label_drop: float = 0.0
     hint: float = 0.0
+    jamo: bool = False
     vectors: str = ""
     vec_columns: str = ""
     vec_two: float = 0.4
@@ -99,6 +100,7 @@ class TrainConfig:
     print_every: int = 100
     loader_workers: int = 6
     gpus: int = 1
+    gpu_memory: float = 0.0
     device: str = "auto"
     compile: bool = True
     graphs: bool = False
@@ -108,6 +110,7 @@ class TrainConfig:
     train_seed: int = 0
     out_dir: str = "out/default"
     resume: str = ""
+    init: str = ""
     wandb: bool = False
     wandb_project: str = "pengpt"
     wandb_entity: str = ""
@@ -379,22 +382,71 @@ def stroke_tokenizer(cfg, merges=None):
     return ScribeTokenizer(grid=cfg.grid, merges=merges)
 
 
+CHO, JUNG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+JONG = "ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"
+JAMO = 19 + 21 + 27
+
+
+def text_ids(text, jamo=None):
+    """The bytes of text, each one up so that 0 can pad. With jamo, the first of JAMO ids for Hangul letters, each Hangul syllable is
+    told as its first consonant, vowel and last consonant instead, and a lone letter as that letter, so that a syllable never seen in
+    training is still told in letters that were."""
+    if jamo is None:
+        return [b + 1 for b in text.encode()]
+    ids = []
+    for c in text:
+        i = ord(c) - 0xAC00
+        if 0 <= i < 11172:
+            ids += [jamo + i // 588, jamo + 19 + i // 28 % 21] + [jamo + 39 + i % 28] * (i % 28 > 0)
+        elif c in CHO or c in JUNG or c in JONG:
+            ids.append(jamo + CHO.index(c) if c in CHO else jamo + 19 + JUNG.index(c) if c in JUNG else jamo + 40 + JONG.index(c))
+        else:
+            ids += [b + 1 for b in c.encode()]
+    return ids
+
+
+def compose(text):
+    """Letters told by text_ids back into the Hangul syllables they spell."""
+    out, i = [], 0
+    while i < len(text):
+        c, v = text[i], text[i + 1] if i + 1 < len(text) else ""
+        if c in CHO and v in JUNG:
+            f = text[i + 2] if i + 2 < len(text) and text[i + 2] in JONG and not (i + 3 < len(text) and text[i + 3] in JUNG) else ""
+            out.append(chr(0xAC00 + (CHO.index(c) * 21 + JUNG.index(v)) * 28 + (JONG.index(f) + 1 if f else 0)))
+            i += 2 + bool(f)
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
 class ByteTokenizer:
 
     PAD, END = 0, 257
 
     def __init__(self, end=True):
-        self.end = end
+        self.end, self.jamo = end, None
         self.vocab_size = 258 if end else 257
 
     def encode(self, text, length):
-        ids = [b + 1 for b in text.encode()][:length - self.end] + [self.END] * self.end
+        ids = text_ids(text, self.jamo)[:length - self.end] + [self.END] * self.end
         return np.array(ids + [self.PAD] * (length - len(ids)), dtype=np.int64)
 
     def decode(self, ids):
         ids = [int(i) for i in ids if int(i) != self.END]
         ids = ids[:ids.index(self.PAD)] if self.PAD in ids else ids
-        return bytes(i - 1 for i in ids).decode(errors="replace")
+        out, raw = [], bytearray()
+        for i in ids:
+            j = i - self.jamo if self.jamo is not None else -1
+            if 0 < i < 257:
+                raw.append(i - 1)
+                continue
+            out.append(raw.decode(errors="replace"))
+            raw.clear()
+            if 0 <= j < JAMO:
+                out.append(CHO[j] if j < 19 else JUNG[j - 19] if j < 40 else JONG[j - 40])
+        out.append(raw.decode(errors="replace"))
+        return compose("".join(out))
 
 
 def densify(points, step):
@@ -491,6 +543,8 @@ class Labels:
     def __init__(self, cfg):
         self.cfg, self.tok = cfg, ByteTokenizer(cfg.text_end)
         self.tok.vocab_size += 40 * (cfg.hint > 0)
+        if cfg.jamo:
+            self.tok.jamo, self.tok.vocab_size = self.tok.vocab_size, self.tok.vocab_size + JAMO
 
     def of(self, i, text, rng=None):
         return text
@@ -634,8 +688,13 @@ class PenDataset:
 def dataset_specs(spec):
     out = []
     for part in spec.split(","):
-        path, _, weight = part.strip().partition(":")
-        out.append((path, float(weight or 1)))
+        part = part.strip()
+        path, _, weight = part.rpartition(":")
+        try:
+            w = float(weight) if path else 1.0
+        except ValueError:
+            path, w = part, 1.0
+        out.append((path or part, w))
     return out
 
 
@@ -863,8 +922,8 @@ def _produce(dataset, batch_size, seed, q, pool=8, step=64, tokens=0):
 def infinite_batches(dataset, batch_size, seed=0, prefetch=4, workers=1, tokens=0, step=64):
     import multiprocessing as mp
     kwargs = {"tokens": tokens, "step": step}
-    if workers > 1 and "fork" in mp.get_all_start_methods():
-        ctx = mp.get_context("fork")
+    if workers > 1:
+        ctx = mp.get_context("fork" if "fork" in mp.get_all_start_methods() else "spawn")
         q = ctx.Queue(maxsize=prefetch * workers)
         for k in range(workers):
             ctx.Process(target=_produce, args=(dataset, batch_size, [seed, k], q), kwargs=kwargs, daemon=True).start()
@@ -936,8 +995,11 @@ class Attention(nn.Module):
             buf, t = cache
             buf.index_copy_(3, t, torch.stack([k, v]))
             k, v = buf
-        y = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, is_causal=mask is None)
-        return self.proj(_merge_heads(y))
+        hd, pad = q.size(-1), -q.size(-1) % 8 if q.is_cuda else 0
+        if pad:
+            q, k, v = (F.pad(t, (0, pad)) for t in (q, k, v))
+        y = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, is_causal=mask is None, scale=hd ** -0.5)
+        return self.proj(_merge_heads(y[..., :hd] if pad else y))
 
 
 class Block(nn.Module):
@@ -1225,6 +1287,34 @@ def read_checkpoint(path, device="cpu"):
     return checkpoint
 
 
+def start_from(init, model_cfg, data_cfg):
+    """Fine-tune from another checkpoint: its shape, stroke vocabulary and writers, with writers of this data appended."""
+    from strokes import StrokeFile
+    names = list(init["sources"])
+    mine = sorted({w for p, _ in dataset_specs(data_cfg.dataset) for w in StrokeFile(p).tables.get("writer", []) if w} - set(names))
+    shape = {k: v for k, v in asdict(init["model_config"]).items() if k not in DERIVED_FIELDS}
+    model_cfg = ModelConfig(**{**shape, "dropout": model_cfg.dropout, "source_dropout": model_cfg.source_dropout})
+    print(f"Fine-tuning from {len(names) - 1} writers of the checkpoint, adding {', '.join(mine)}")
+    return init["merges"], names + mine, model_cfg
+
+
+def grow_into(model, saved):
+    """Load saved weights into a model whose writer and text-position tables may be longer: old rows are kept, new writers
+    start at the mean writer, new text positions at the last one, and new text tokens (Hangul letters, hints) drawn about the bytes."""
+    own = model.state_dict()
+    for k, v in saved.items():
+        if own[k].shape != v.shape:
+            assert own[k].shape[1:] == v.shape[1:] and own[k].shape[0] > v.shape[0], f"cannot fit {k} {tuple(v.shape)} into {tuple(own[k].shape)}"
+            n = own[k].shape[0] - v.shape[0]
+            if k == "ctx_emb.weight":
+                fill = v[1:257].mean(0) + v[1:257].std(0) * torch.randn(n, *v.shape[1:], device=v.device, dtype=v.dtype)
+            else:
+                fill = (v[1:].mean(0) if k == "source_emb.weight" else v[-1]).expand(n, *v.shape[1:])
+            v = torch.cat([v, fill])
+        own[k] = v
+    model.load_state_dict(own)
+
+
 def load_checkpoint(path, device="cpu"):
     checkpoint = read_checkpoint(path, device)
     model = build(checkpoint["model_config"])
@@ -1476,6 +1566,12 @@ def text_rank(model, dataset, device, n=16):
     return 1 + (cost < cost.diagonal()[:, None]).sum(1).float().mean().item()
 
 
+def hangul_titles():
+    from matplotlib import font_manager, rcParams
+    have = {f.name for f in font_manager.fontManager.ttflist}
+    rcParams["font.family"] = ["DejaVu Sans"] + [f for f in ("Malgun Gothic", "AppleGothic", "NanumGothic", "Noto Sans CJK KR") if f in have]
+
+
 def save_progress(model, dataset, out_dir, step, showcase=(), n=6, samples=3, showcase_source=""):
     draws = [dataset.draw(np.random.default_rng([dataset.seed, k])) for k in range(n)]
     X, C, _, W = dataset.batch(range(n))
@@ -1488,6 +1584,7 @@ def save_progress(model, dataset, out_dir, step, showcase=(), n=6, samples=3, sh
                          generator=torch.Generator(device).manual_seed(3)).cpu().numpy()
     names = [dataset.told.tok.decode(C[i]) if hand else dataset.bank_texts[draws[i][0][0]] for i in range(n)]
     names += list(showcase)
+    hangul_titles()
     path = os.path.join(out_dir, f"step_{step:06d}.png")
     heading = f"step {step:,}: a real held-out example (green), greedy (blue), samples (black)"
     if not hand:
@@ -1573,6 +1670,8 @@ def warm(step_model, model, batch_size, device, mixed=False, tokens=0):
 def train(data_cfg, model_cfg, train_cfg):
     device = distribute(train_cfg)
     torch.set_float32_matmul_precision("high")
+    if device == "cuda" and train_cfg.gpu_memory:
+        torch.cuda.set_per_process_memory_fraction(train_cfg.gpu_memory)
     os.makedirs(train_cfg.out_dir, exist_ok=True)
     checkpoint_path = os.path.join(train_cfg.out_dir, "best.pt")
 
@@ -1590,13 +1689,18 @@ def train(data_cfg, model_cfg, train_cfg):
         data_cfg = resumed_cfg
 
     torch.manual_seed(data_cfg.seed + train_cfg.train_seed)
-    train_dataset, test_dataset, stroke_tok = create_datasets(
-        data_cfg, merges=ckpt["merges"] if ckpt else None, sources=ckpt.get("sources") if ckpt else None)
+    init = read_checkpoint(train_cfg.init) if train_cfg.init and not ckpt else None
+    merges, sources = (ckpt["merges"], ckpt.get("sources")) if ckpt else (None, None)
+    if init:
+        merges, sources, model_cfg = start_from(init, model_cfg, data_cfg)
+    train_dataset, test_dataset, stroke_tok = create_datasets(data_cfg, merges=merges, sources=sources)
 
     source_id(train_dataset, train_cfg.showcase_source)
 
     model = build(fit(model_cfg, train_dataset)).to(device)
     attach_pen_deltas(model, stroke_tok)
+    if init:
+        grow_into(model, {k: v.to(device) for k, v in init["model"].items()})
     optimizers = make_optimizers(model, train_cfg)
     torch.manual_seed(data_cfg.seed + train_cfg.train_seed + RANK)
 
@@ -1653,7 +1757,8 @@ def train(data_cfg, model_cfg, train_cfg):
 
         if step % train_cfg.print_every == 0:
             ms = (time.time() - t_print) * 1000 / train_cfg.print_every
-            print(f"step {step} | loss {loss.item():.4f} | {ms:.0f} ms/step | lr x{mult:.3f}")
+            held = f" | {torch.cuda.memory_reserved() / 2 ** 30:.1f} GB held" if device == "cuda" else ""
+            print(f"step {step} | loss {loss.item():.4f} | {ms:.0f} ms/step | lr x{mult:.3f}{held}")
             if run:
                 run.log({"train_loss_step": loss.item(), "step": step})
             t_print = time.time()
@@ -1702,6 +1807,8 @@ def train(data_cfg, model_cfg, train_cfg):
             print(f"  wrote {path}")
             if run:
                 run.log({"progress": wandb.Image(path), "step": step})
+        if device == "cuda":
+            torch.cuda.empty_cache()
         t_evals += time.time() - t_eval
         total = time.time() - t_start
         print(f"step {step} | train loss {train_loss:.4f} | test loss {test_loss:.4f}"

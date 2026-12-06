@@ -16,6 +16,29 @@ FORMAT = 2
 FETCHED = []
 
 
+CHO, JUNG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+JONG = "ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"
+JAMO = 19 + 21 + 27
+
+
+def text_ids(text, jamo=None):
+    """The bytes of text, each one up so that 0 can pad. With jamo, the first of JAMO ids for Hangul letters, each Hangul syllable is
+    told as its first consonant, vowel and last consonant instead, and a lone letter as that letter, so that a syllable never seen in
+    training is still told in letters that were."""
+    if jamo is None:
+        return [b + 1 for b in text.encode()]
+    ids = []
+    for c in text:
+        i = ord(c) - 0xAC00
+        if 0 <= i < 11172:
+            ids += [jamo + i // 588, jamo + 19 + i // 28 % 21] + [jamo + 39 + i % 28] * (i % 28 > 0)
+        elif c in CHO or c in JUNG or c in JONG:
+            ids.append(jamo + CHO.index(c) if c in CHO else jamo + 19 + JUNG.index(c) if c in JUNG else jamo + 40 + JONG.index(c))
+        else:
+            ids += [b + 1 for b in c.encode()]
+    return ids
+
+
 def rms(x):
     return x / np.sqrt(np.einsum("...i,...i->...", x, x)[..., None] / x.shape[-1] + EPS)
 
@@ -104,7 +127,7 @@ def curves(points, grid):
     return out
 
 
-def export(checkpoint, out, bits=8):
+def export(checkpoint, out, bits=8, space=None, layout=None, writer=None):
     import torch
     c = torch.load(checkpoint, map_location="cpu", weights_only=True)
     m, d = c["model_config"], c["data_config"]
@@ -122,7 +145,14 @@ def export(checkpoint, out, bits=8):
     meta = dict(format=2 if m.get("context_slots") else 1, vector=m.get("context_width", 0), vectors=d.get("vectors", ""), n_layer=m["n_layer"], n_head=m["n_head"], bands=m["pen_pos_bands"], block_size=m["block_size"],
                 pen_rotary=bool(m.get("pen_rotary", False)),
                 grid=d["grid"], max_text_length=d["max_text_length"], text_end=bool(d.get("text_end", False)),
-                max_seq_length=d["max_seq_length"], step=c["step"], label_drop=float(d.get("label_drop", 0)), hint=float(d.get("hint", 0)))
+                max_seq_length=d["max_seq_length"], step=c["step"], label_drop=float(d.get("label_drop", 0)), hint=float(d.get("hint", 0)), jamo=bool(d.get("jamo", False)))
+    if layout:
+        meta["layout"], space = layout, space or layout.get("space")
+    if space:
+        meta["space"] = float(space)
+    if writer:
+        assert writer in c["sources"], f"no writer {writer} in {checkpoint}"
+        meta["writer"] = writer
     np.savez_compressed(out, meta=json.dumps(meta), merges=np.array(c["merges"], dtype=np.int16).reshape(-1, 3),
                         writers=np.array(c.get("sources", c.get("writers"))), **arrays)
 
@@ -147,7 +177,7 @@ class Pen:
 
     def __init__(self, path):
         z = np.load(fetch(path))
-        self.pen_rotary, self.label_drop, self.hint, self.format, self.vector, self.encoder = False, 0.0, 0.0, 1, 0, None
+        self.pen_rotary, self.label_drop, self.hint, self.jamo, self.format, self.vector, self.encoder = False, 0.0, 0.0, False, 1, 0, None
         self.__dict__.update(json.loads(str(z["meta"])))
         if self.format > FORMAT:
             raise SystemExit(f"{path} is in format {self.format} and this file reads up to format {FORMAT}; use the pen.py that came with the model")
@@ -200,8 +230,8 @@ class Pen:
         angles = np.concatenate([t * self.seq_freq, (pen[:, None].astype(np.float32) * self.pen_freq).ravel()])
         return np.cos(angles), np.sin(angles)
 
-    def tokens(self, text, writer="", prefix=(), temperature=0.0, top_k=None, rng=None):
-        new, done = self.raw(text, writer, prefix, temperature, top_k, rng)
+    def tokens(self, text, writer="", prefix=(), temperature=0.0, top_k=None, rng=None, strokes=None):
+        new, done = self.raw(text, writer, prefix, temperature, top_k, rng, strokes=strokes)
         words = [u[u != self.WORD] for u in np.split(new[:-1] if done else new, np.flatnonzero((new[:-1] if done else new) == self.WORD))]
         return [u for u in words if len(u)][:None if done else -1]
 
@@ -223,7 +253,7 @@ class Pen:
                 c = np.concatenate([rms(v)[None], *[rms((w["ctx_proj.weight"] @ told + w["ctx_slot.weight"][0]).reshape(4, -1))] * bool(told.any()),
                                     *[rms(w["hint_proj.weight"] @ flags)[None]] * bool(flags.any())])
             else:
-                ids = [b + 1 for b in text.encode()][:self.max_text_length - 4 * bool(self.hint)] + [257] * self.text_end
+                ids = text_ids(text, 258 + 40 * bool(self.hint) if self.jamo else None)[:self.max_text_length - 4 * bool(self.hint)] + [257] * self.text_end
                 at, ids = [*range(len(ids)), *(p for p, _ in hints)], ids + [i for _, i in hints]
                 c = np.concatenate([rms(v)[None], rms(w["ctx_emb.weight"][ids] + w["ctx_pos_emb.weight"][at])])
             return [(rms(self.heads(kv[:, :C])) * L["cross_attn.k_norm"], self.heads(kv[:, C:])) for L in self.layers
@@ -294,30 +324,43 @@ class Pen:
         new, _ = self.raw(text, source, (), temperature, top_k, rng, guidance, ink, strokes)
         return self.decode(new[new < self.PAD])
 
-    def write(self, text, writer="", temperature=0.0, top_k=None, seed=0, n_at_a_time=2):
+    def strokes_for(self, text, per_syllable):
+        """Strokes to ask a model trained with --hint for: per_syllable for each Hangul syllable, one for any other letter or mark."""
+        if not per_syllable or not self.hint:
+            return None
+        return round(sum(per_syllable if "가" <= c <= "힣" else 1 for c in text if not c.isspace()))
+
+    def write(self, text, writer="", temperature=0.0, top_k=None, seed=0, n_at_a_time=2, per_syllable=None):
         rng, texts, words, prior, prior_tokens = np.random.default_rng(seed), text.split(), [], [], []
         for i in range(0, len(texts), n_at_a_time):
             chunk = texts[i:i + n_at_a_time]
             if len(" ".join(prior + chunk).encode()) > self.max_text_length:
                 prior, prior_tokens = [], []
-            tokens = self.tokens(" ".join(prior + chunk), writer, prior_tokens, temperature, top_k, rng)
+            said = " ".join(prior + chunk)
+            tokens = self.tokens(said, writer, prior_tokens, temperature, top_k, rng, self.strokes_for(said, per_syllable))
             for word in chunk[len(tokens):]:
-                tokens += self.tokens(word, writer, (), temperature, top_k, rng)[:1] or [np.zeros(0, int)]
+                tokens += self.tokens(word, writer, (), temperature, top_k, rng, self.strokes_for(word, per_syllable))[:1] or [np.zeros(0, int)]
             words += [self.decode(t) for t in tokens[:len(chunk)]]
             prior, prior_tokens = (chunk[-1:], tokens[:len(chunk)][-1:]) if all(len(t) for t in tokens[:len(chunk)]) else ([], [])
         return words
 
 
-def layout(words, line_width=8.0, line_height=0.55, space=0.16):
-    placed, x, y = [], 0.0, 0.0
+def layout(words, line_width=8.0, line_height=0.55, space=0.16, wobble=None, seed=0):
+    """Words along lines. With wobble (a model's "layout": gap quantiles, slope_mean, slope_sd, baseline_sd) each line tilts a
+    little, each word's baseline strays and each gap is drawn from the writer's own, as a hand sets words."""
+    rng = np.random.default_rng(seed)
+    tilt = lambda: rng.normal(wobble["slope_mean"], wobble["slope_sd"]) if wobble else 0.0
+    placed, x, y, t = [], 0.0, 0.0, tilt()
     for p in words:
         if not len(p):
             continue
         p = p - [p[:, 0].min(), 0, 0]
         if x > 0 and x + p[:, 0].max() > line_width:
-            x, y = 0.0, y + line_height
-        placed.append(p + [x, y, 0])
-        x += p[:, 0].max() + space
+            x, y, t = 0.0, y + line_height, tilt()
+        dy = t * (x + p[:, 0].max() / 2) + rng.normal(0, wobble["baseline_sd"]) if wobble else 0.0
+        placed.append(p + [x, y + dy, 0])
+        gaps = wobble["gaps"] if wobble else None
+        x += p[:, 0].max() + (float(np.interp(rng.random(), np.linspace(0, 1, len(gaps)), gaps)) if gaps else space)
     return placed
 
 
@@ -359,6 +402,8 @@ def main():
     w.add_argument("--writer", default="", help="a known writer, or a style vector saved by hand.py (me.npy)")
     w.add_argument("--temperature", type=float, default=None, help="0 writes the most likely ink (the default, unless the style file carries its own)")
     w.add_argument("--writers", action="store_true", help="list the writers and exit")
+    w.add_argument("--strokes", type=float, default=None, help="a model trained with --hint: strokes to use for each Hangul syllable, "
+                                                             "more to lift the pen between letters, fewer to join them")
     w.add_argument("--out", default="hand.svg")
     d = sub.add_parser("draw")
     d.add_argument("text", nargs="?", default="cat", help="labels separated by |")
@@ -391,8 +436,8 @@ def main():
         style = np.load(args.writer)
         args.writer, args.top_k = style[:-1], args.top_k or 5
         args.temperature = args.temperature if args.temperature is not None else float(style[-1])
-    words = pen.write(args.text, args.writer, args.temperature or 0.0, args.top_k, args.seed)
-    svg(layout(words), args.out)
+    words = pen.write(args.text, args.writer, args.temperature or 0.0, args.top_k, args.seed, per_syllable=args.strokes)
+    svg(layout(words, space=getattr(pen, "space", 0.16), wobble=getattr(pen, "layout", None), seed=args.seed), args.out)
     print(f"{len(words)} words in {time.time() - t:.2f}s -> {args.out}")
 
 
