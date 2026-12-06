@@ -18,6 +18,7 @@ from strokes import save_strokes  # noqa: E402
 
 HEIGHT, SPACING, WRITER = 0.20, 0.01, "ko"
 SPACE, LAMBDA, MARGIN, MIN_GAP = 0.6, 1.5, 0.5, 0.12
+MIN_SPACE = 0.07  # the narrowest gap words are set with, about a third of a syllable: the writer's narrowest run words together
 
 
 def lines(path):
@@ -206,7 +207,7 @@ def convert(args):
 
 def layout_stats(args):
     """How the writer lays words along a line, in the units of the ink: gaps between words (quantiles), the tilt of a line and how far
-    each word's baseline strays from it. Saved as JSON for tools/pack.py --layout, so that pen.py and the page set words like the writer."""
+    each word's baseline strays from it, no gap narrower than MIN_SPACE. Saved as JSON for tools/pack.py --layout, so that pen.py and the page set words like the writer."""
     import json
     gaps, strays, slopes = [], [], []
     for rid, text, strokes in lines(args.src):
@@ -222,7 +223,7 @@ def layout_stats(args):
         strays += list(bs - A @ coef)
         gaps += [b[:, 0].min() - a[:, 0].max() for a, b in zip(ws, ws[1:])]
     q = np.linspace(0, 1, 11)
-    stats = {"gaps": [round(float(v), 4) for v in np.quantile(gaps, q)], "baseline_sd": round(float(np.std(strays)), 4),
+    stats = {"gaps": [round(float(max(v, MIN_SPACE)), 4) for v in np.quantile(gaps, q)], "baseline_sd": round(float(np.std(strays)), 4),
              "slope_sd": round(float(np.std(slopes)), 4), "slope_mean": round(float(np.mean(slopes)), 4), "space": round(float(np.median(gaps)), 4)}
     json.dump(stats, open(args.out, "w"), indent=1)
     print(stats, "->", args.out)
@@ -279,7 +280,9 @@ def legible(args):
                 rows.append(("the writer's own ink", "", score(real, texts)))
                 print(rows[-1], flush=True)
         st, sid = data.stroke_tok, P.source_id(data, args.writer)
-        for t in [float(v) for v in args.temperatures.split(",")]:
+        blank = torch.from_numpy(data.encode_text(""))[None]
+        guidances = [float(v) for v in args.guidance.split(",")] if cfg.label_drop > 0 else [1.0]
+        for t, g in [(float(v), g) for v in args.temperatures.split(",") for g in guidances]:
             torch.manual_seed(0)
             words = []
             for a in range(0, len(texts), 64):
@@ -287,10 +290,11 @@ def legible(args):
                 C = torch.stack([torch.from_numpy(data.encode_text(x)) for x in chunk]).to(device)
                 out = model.generate(torch.full((len(chunk), 1), st.BOS, device=device), C, cfg.max_seq_length - 1, temperature=t or 1.0, top_k=args.top_k or None,
                                      do_sample=t > 0, end_token=st.END, pad_token=st.PAD,
-                                     source=torch.full((len(chunk),), sid, device=device)).cpu().numpy()
+                                     source=torch.full((len(chunk),), sid, device=device), guidance=g, blank=blank).cpu().numpy()
                 words += [(st.decode_words(o[1:]) or [np.zeros((0, 3))])[0] for o in out]
             got = read([w if len(w) else np.array([[0, 0, 1.0], [0, 0, 0]]) for w in words])
-            rows.append((os.path.basename(os.path.dirname(path)), f"{t:g}" + (f", top-k {args.top_k}" if args.top_k else ""), score(got, texts)))
+            rows.append((os.path.basename(os.path.dirname(path)), f"{t:g}" + (f", top-k {args.top_k}" if args.top_k else "") + (f", guidance {g:g}" if g != 1 else ""),
+                         score(got, texts)))
             print(rows[-1], flush=True)
     text = "| model | temperature | jamo error rate |\n|---|---|---|\n" + "".join(f"| {a} | {b} | {c:.1%} |\n" for a, b, c in rows)
     open(args.out, "w", encoding="utf-8").write(text + f"\n{len(texts)} held-out words, read by EasyOCR (ko).\n")
@@ -397,6 +401,7 @@ def sample(args):
             if where != path:
                 continue
             params = P.SampleParams(temperature=t or 1.0, top_k=args.top_k or None, do_sample=t > 0, source=args.writer, seed=args.seed, space_width=args.space,
+                                    guidance=args.guidance if cfg.label_drop > 0 else None,
                                     max_tokens=cfg.max_seq_length - 1, line_width=99)
             words = P.write_paragraph(model, data, text, params)
             placed = (human_layout(words, stats, np.random.default_rng(args.seed + k), line_width=99) if stats
@@ -510,6 +515,7 @@ def main():
     q.add_argument("--layout", default="", help="data/korean_layout.json to set words as the writer does")
     q.add_argument("--seed", type=int, default=0)
     q.add_argument("--top_k", type=int, default=0)
+    q.add_argument("--guidance", type=float, default=None, help="for a model trained with --label_drop; 2 when not given")
     q.add_argument("--out", default="out/ko_samples.png")
     s_ = sub.add_parser("layout")
     s_.add_argument("--src", default="data/raw_ko/recordings.parquet")
@@ -520,6 +526,7 @@ def main():
     g.add_argument("--writer", default=WRITER)
     g.add_argument("--n", type=int, default=400)
     g.add_argument("--top_k", type=int, default=0)
+    g.add_argument("--guidance", default="1", help="for a model trained with --label_drop: guidances to try, separated by commas")
     g.add_argument("--unseen", action="store_true", help="words made of syllables the data never has, in place of held-out words")
     g.add_argument("--out", default="out/korean_legible.md")
     k_ = sub.add_parser("strokes")
