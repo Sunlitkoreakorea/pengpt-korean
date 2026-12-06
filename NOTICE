@@ -3,6 +3,7 @@ Derived from PenGPT, Copyright 2026 Sam Greydanus, https://github.com/greydanus/
 
 Changes from PenGPT (2026-12):
 - tools/korean.py (new): converts Korean handwriting lines into word-level PenGPT data, measures layout, samples and scores models.
+- tools/hangul_print.py (new): writes Hangul in print by rule, each jamo in standard stroke order, for all 11,172 syllables.
 - pengpt.py: Hangul text as jamo tokens (--jamo), fine-tuning from a checkpoint (--init), a GPU memory cap (--gpu_memory),
   head padding for the memory-efficient attention kernel, spawn loaders where fork is missing, Windows-safe dataset paths.
 - inference/pen.py, web/index.html: jamo tokens, human-like line layout, a default writer and word gap kept in the packed file.
@@ -12,4 +13,5 @@ Changes from PenGPT (2026-12):
 Data and weights:
 - data/korean.hand.parquet comes from jbaudanza/korean-handwriting-strokes (Hugging Face), CC BY-SA 4.0.
 - data/rmpp.hand.parquet comes from lorancecall/rmpp-hwr-db (GitHub), CC BY 4.0.
-- hand_ko.npz and web/pengpt.npz are trained on both and on PenGPT's released handwriting model; they are shared under CC BY-SA 4.0.
+- data/print.hand.parquet is made by tools/hangul_print.py, on the words of data/korean.hand.parquet and random syllables; CC BY-SA 4.0.
+- hand_ko.npz and web/pengpt.npz are trained on these and on PenGPT's released handwriting model; they are shared under CC BY-SA 4.0.
