@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>내 글씨 녹화 · PenGPT</title>
+<style>
+  :root { --ink: #1a237e; --muted: #666; --line: #e8e8e8; --edge: #bbb; --link: #2a7ae2; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; padding: clamp(10px, 3vw, 32px); background: #fff; color: #000; font: 400 16px/1.5 "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+         -webkit-user-select: none; user-select: none; }
+  main { max-width: 1100px; margin: 0 auto; }
+  header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 24px; font-weight: 400; margin: 0; }
+  header span, .note { color: var(--muted); font-size: 14px; }
+  #prompt { font-size: clamp(22px, 4.5vw, 34px); margin: 10px 0 8px; min-height: 1.5em; letter-spacing: 0.02em; }
+  #prompt small { color: var(--muted); font-size: 14px; margin-left: 10px; letter-spacing: 0; }
+  #pad { display: block; width: 100%; aspect-ratio: 4.2; min-height: 150px; border: 1px solid #ccc; border-radius: 6px; background: #fff; touch-action: none; cursor: crosshair; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+  button { font: inherit; font-size: 15px; color: #333; background: #f5f5f5; border: 1px solid var(--edge); border-radius: 5px; padding: 8px 16px; cursor: pointer; }
+  button:hover { background: var(--line); }
+  button.main { background: #232323; border-color: #232323; color: #fff; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  #warn { color: #b3261e; font-size: 14px; }
+  #count { margin-left: auto; color: var(--muted); font-size: 14px; }
+  details { margin-top: 18px; color: #333; font-size: 14.5px; }
+  details li { margin: 3px 0; }
+  a { color: var(--link); }
+</style>
+<main>
+  <header>
+    <h1>내 글씨 녹화</h1>
+    <span>펜으로 쓴 획을 기록해 PenGPT가 내 글씨를 배우게 합니다. 기록은 저장 버튼을 누르기 전까지 이 브라우저 밖으로 나가지 않습니다.</span>
+  </header>
+  <div id="prompt"></div>
+  <canvas id="pad"></canvas>
+  <div class="row">
+    <button id="undo">한 획 지우기</button>
+    <button id="clear">다시 쓰기</button>
+    <button id="skip">건너뛰기</button>
+    <button id="next" class="main">저장하고 다음 줄 (Enter)</button>
+    <span id="warn"></span>
+    <span id="count"></span>
+  </div>
+  <div class="row">
+    <button id="save">파일로 저장</button>
+    <button id="back">앞 줄 다시 쓰기</button>
+    <button id="reset">기록 모두 지우기</button>
+    <span class="note">파일(JSON)을 Claude에게 주면 학습 데이터로 바꿉니다.</span>
+  </div>
+  <details open>
+    <summary>쓰는 법</summary>
+    <ul>
+      <li>위에 나온 줄을 평소처럼 한 줄로 씁니다. 연필이나 펜으로 공책에 쓰듯이 쓰면 됩니다.</li>
+      <li>단어 사이는 평소보다 조금 넉넉하게 띄워 주세요. 띄운 곳에서 단어를 자릅니다.</li>
+      <li>틀리면 "한 획 지우기"나 "다시 쓰기"를 누르세요. 줄을 건너뛰어도 됩니다.</li>
+      <li>태블릿이나 폰을 가로로 두고 펜으로 쓰면 가장 좋습니다. 펜을 쓰면 손바닥이 닿아도 무시합니다.</li>
+      <li>100줄(약 300단어)이면 학습을 시작할 수 있고, 300줄 넘게 쓰면 더 닮습니다. 기록은 이 브라우저에 남아 있어서 나눠 써도 됩니다.</li>
+    </ul>
+  </details>
+  <p class="note">줄 출처: <a href="https://huggingface.co/datasets/jbaudanza/korean-handwriting-strokes">korean-handwriting-strokes</a>의 위키백과 문장(CC BY-SA 4.0) · <a href="./">PenGPT 데모로 돌아가기</a></p>
+</main>
+<script>
+const KEY = 'pengpt-record-v1'
+const pad = document.getElementById('pad'), ctx = pad.getContext('2d'), $ = id => document.getElementById(id)
+let lines = [], store = load(), strokes = [], current = null, penSeen = false, start = 0
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || {lines: [], next: 0} } catch { return {lines: [], next: 0} }
+}
+function keep() {
+  try { localStorage.setItem(KEY, JSON.stringify(store)); return true } catch (e) { $('warn').textContent = '브라우저 저장 공간이 찼습니다. 파일로 저장해 두세요.'; return false }
+}
+
+function size() {
+  const r = pad.getBoundingClientRect(), dpr = window.devicePixelRatio || 1
+  pad.width = Math.round(r.width * dpr)
+  pad.height = Math.round(r.height * dpr)
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  draw()
+}
+
+function draw() {
+  const r = pad.getBoundingClientRect()
+  ctx.clearRect(0, 0, r.width, r.height)
+  ctx.strokeStyle = '#dde4ee'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.moveTo(12, r.height * 0.72)
+  ctx.lineTo(r.width - 12, r.height * 0.72)
+  ctx.stroke()
+  ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--ink')
+  ctx.lineCap = ctx.lineJoin = 'round'
+  for (const s of strokes) {
+    ctx.lineWidth = 2.2
+    ctx.beginPath()
+    s.x.forEach((x, i) => i ? ctx.lineTo(x, s.y[i]) : ctx.moveTo(x, s.y[i]))
+    if (s.x.length === 1) ctx.lineTo(s.x[0] + 0.1, s.y[0])
+    ctx.stroke()
+  }
+}
+
+function at(e) {
+  const r = pad.getBoundingClientRect()
+  return [Math.round((e.clientX - r.left) * 100) / 100, Math.round((e.clientY - r.top) * 100) / 100]
+}
+function add(s, e) {
+  const [x, y] = at(e)
+  s.x.push(x); s.y.push(y)
+  s.t.push(Math.round(e.timeStamp - start))
+  s.p.push(Math.round((e.pressure || 0) * 1000) / 1000)
+}
+
+pad.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'pen') penSeen = true
+  else if (penSeen && e.pointerType === 'touch') return  // a palm, once a pen has written
+  if (e.button > 0) return
+  e.preventDefault()
+  try { pad.setPointerCapture(e.pointerId) } catch {}  // keeps the stroke when the pen strays off the pad
+  if (!strokes.length) start = e.timeStamp
+  current = {id: e.pointerId, x: [], y: [], t: [], p: []}
+  add(current, e)
+  strokes.push(current)
+  $('warn').textContent = ''
+  draw()
+})
+pad.addEventListener('pointermove', e => {
+  if (!current || e.pointerId !== current.id) return
+  const all = e.getCoalescedEvents ? e.getCoalescedEvents() : []  // the points the browser merged into this one event, if it says
+  for (const c of (all.length ? all : [e])) add(current, c)
+  draw()
+})
+const up = e => {
+  if (!current || e.pointerId !== current.id) return
+  delete current.id
+  current = null
+}
+pad.addEventListener('pointerup', up)
+pad.addEventListener('pointercancel', up)
+
+// Whether the ink has a gap for each space of the line: gaps between the strokes' extents along x, wider than a seventh of the
+// height of the ink, as tools/korean.py cuts lines (it asks a little less, so a line this passes is cut).
+function gaps() {
+  const ink = strokes.filter(s => s.x.length)
+  if (!ink.length) return 0
+  const ys = ink.flatMap(s => s.y).sort((a, b) => a - b), h = ys[Math.floor(ys.length * 0.98)] - ys[Math.floor(ys.length * 0.02)] || 1
+  const box = ink.map(s => [Math.min(...s.x), Math.max(...s.x)]).sort((a, b) => a[0] - b[0])
+  let n = 0, right = box[0][1]
+  for (const [a, b] of box.slice(1)) {
+    if (a - right > h / 7) n++
+    right = Math.max(right, b)
+  }
+  return n
+}
+
+function show() {
+  const i = store.next % lines.length, text = lines[i] || ''
+  $('prompt').innerHTML = ''
+  $('prompt').append(text)
+  const small = document.createElement('small')
+  small.textContent = `${i + 1}번째 줄`
+  $('prompt').append(small)
+  const words = store.lines.reduce((n, l) => n + l.text.split(/\s+/).filter(Boolean).length, 0)
+  $('count').textContent = `${store.lines.length}줄 · ${words}단어 저장됨`
+  $('back').disabled = !store.lines.length
+  strokes = []
+  draw()
+}
+
+function next() {
+  const text = lines[store.next % lines.length]
+  if (!strokes.length) { $('warn').textContent = '아직 아무것도 쓰지 않았습니다.'; return }
+  const spaces = text.split(/\s+/).filter(Boolean).length - 1
+  if (gaps() < spaces && $('warn').dataset.line !== String(store.next)) {
+    $('warn').textContent = `단어 사이 빈칸이 ${spaces}곳 있어야 하는데 ${gaps()}곳만 보입니다. 띄어서 다시 쓰거나, 이대로 두려면 한 번 더 누르세요.`
+    $('warn').dataset.line = String(store.next)
+    return
+  }
+  const r = pad.getBoundingClientRect()
+  store.lines.push({text, strokes: strokes.map(s => ({x: s.x, y: s.y, t: s.t, p: s.p})), width: Math.round(r.width), height: Math.round(r.height),
+                    pointer: penSeen ? 'pen' : 'touch or mouse', at: new Date().toISOString()})
+  store.next++
+  $('warn').textContent = ''
+  delete $('warn').dataset.line
+  if (keep()) show()
+}
+
+$('next').onclick = next
+$('undo').onclick = () => { strokes.pop(); draw() }
+$('clear').onclick = () => { strokes = []; draw() }
+$('skip').onclick = () => { store.next++; keep(); $('warn').textContent = ''; show() }
+$('back').onclick = () => {
+  if (!store.lines.length || !confirm('바로 앞에 저장한 줄을 지우고 그 줄을 다시 씁니다.')) return
+  store.lines.pop()
+  store.next = Math.max(0, store.next - 1)
+  keep()
+  show()
+}
+$('reset').onclick = () => {
+  if (!store.lines.length || !confirm(`저장한 ${store.lines.length}줄을 이 브라우저에서 모두 지웁니다. 먼저 파일로 저장해 두셨나요?`)) return
+  store = {lines: [], next: 0}
+  keep()
+  show()
+}
+$('save').onclick = () => {
+  if (!store.lines.length) { $('warn').textContent = '저장한 줄이 없습니다.'; return }
+  const blob = new Blob([JSON.stringify({format: 'pengpt-record', version: 1, units: 'css pixels, y down; t in ms from the line\'s first stroke; p pen pressure 0-1',
+                                         lines: store.lines})], {type: 'application/json'})
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  const d = new Date(), day = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+  a.download = `pengpt-ko-lines-${day}-${store.lines.length}.json`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); next() }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); strokes.pop(); draw() }
+})
+addEventListener('resize', size)
+
+fetch('record_lines.json').then(r => r.json()).then(d => { lines = d.lines; size(); show() })
+  .catch(() => { $('prompt').textContent = '줄 목록(record_lines.json)을 불러오지 못했습니다.' })
+</script>

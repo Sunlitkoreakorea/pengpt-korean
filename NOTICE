@@ -17,4 +17,6 @@ Data and weights:
 - data/korean.hand.parquet, data/korean2.hand.parquet and data/korean3.hand.parquet (with data/korean2.ocr.json) come from jbaudanza/korean-handwriting-strokes (Hugging Face), CC BY-SA 4.0.
 - data/rmpp.hand.parquet comes from lorancecall/rmpp-hwr-db (GitHub), CC BY 4.0.
 - data/print.hand.parquet is made by tools/hangul_print.py, on the words of data/korean2.hand.parquet and random syllables; CC BY-SA 4.0.
+- web/record_lines.json, the lines web/record.html asks for, are lines of jbaudanza/korean-handwriting-strokes (Wikipedia text), CC BY-SA 4.0.
+- data/korean6.hand.parquet and data/korean6.fixj.hand.parquet are made from data/korean3.hand.parquet by tools/neat.py clear; CC BY-SA 4.0.
 - hand_ko.npz and web/pengpt.npz are trained on these and on PenGPT's released handwriting model; they are shared under CC BY-SA 4.0.

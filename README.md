@@ -127,6 +127,27 @@ cd web && python -m http.server        # localhost:8000
 python inference/pen.py write "안녕하세요" --model hand_ko.npz --writer ko
 ```
 
+## 내 글씨로 학습시키기
+
+[녹화 페이지](https://sunlitkoreakorea.github.io/pengpt-korean/record.html)(`web/record.html`)에서 화면에 나온 줄을 펜으로 쓰면
+획의 좌표, 시각, 필압이 줄마다 기록됩니다. 태블릿이나 폰을 가로로 두고 쓰는 것이 가장 좋습니다. 펜이 한 번 닿은 뒤로는 손바닥
+터치를 무시합니다. 단어 사이를 띄우지 않으면 저장하기 전에 알려 줍니다. 기록은 브라우저(localStorage)에만 남고, "파일로 저장"을
+눌러야 JSON 파일로 나옵니다. 줄 목록(`web/record_lines.json`, 400줄)은 데이터에 많이 나오는 음절이 앞쪽에 몰리도록 골랐습니다.
+처음 50줄에 든 음절이 데이터에 나오는 음절의 75%를 차지합니다. README 그림에 쓰는 네 문장은 넣지 않아서, 학습한 모델이
+본 적 없는 문장으로 비교할 수 있습니다.
+
+```bash
+python -m tools.mine convert --src pengpt-ko-lines-20261216-120.json --writer me   # data/me.hand.parquet
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python pengpt.py train $COMMON --steps 3000 --init out/ko18/last.pt \
+  --dataset data/korean6.hand.parquet:1.378,data/korean6.fixj.hand.parquet:5,data/rmpp.hand.parquet:3,data/print.hand.parquet:0.4,data/me.hand.parquet:20 \
+  --out_dir out/me
+python -m tools.korean sample --checkpoint out/me/last.pt --writer me --text "주말에 좀 쉬자" --temperatures 0.15 --layout data/korean_layout.json
+```
+
+`convert`는 원래 데이터의 줄을 자를 때와 같은 방법(`tools/korean.py`의 `cut`, `frame`)으로 줄을 단어로 자릅니다. 원래 데이터에서
+네 줄의 획을 녹화 페이지에 펜 입력으로 다시 넣고 저장한 파일을 바꿔 보니, 원래 데이터에서 자른 단어와 크기와 획 수가 같았습니다.
+학습 단계 수와 `me`의 비중은 녹화한 양에 맞춰 정해야 합니다.
+
 ## 다시 만들기
 
 ```bash
