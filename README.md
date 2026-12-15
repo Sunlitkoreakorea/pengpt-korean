@@ -6,7 +6,7 @@
 
 웹 데모: https://sunlitkoreakorea.github.io/pengpt-korean/
 
-![웹 기본 필체 ko_neat(ko12에 정자체 60%)가 쓴 문장](static/ko_samples.png)
+![웹 기본 필체 ko_neat(ko16에 정자체 60%)가 쓴 문장](static/ko_samples.png)
 
 ## 바꾼 것
 
@@ -22,6 +22,8 @@
   가로 점을 찍는 ㅈ입니다. 모델은 뒤의 것을 골라서 '족'이 '곡', '조'가 '고'처럼 보였습니다. 데이터를 골라서는 고쳐지지 않았습니다.
   모델에는 필체마다 벡터가 하나씩 있습니다. `ko` 벡터에 합성 필체 12개의 평균 벡터를 60% 섞어 `ko_neat`라는 필체를 하나 더 만들었습니다.
   손떨림과 기울기는 필자 것이 남고, 자모의 짜임은 표준 필순 쪽으로 갑니다. 웹은 이 필체로 열리고, 원래 `ko`도 고를 수 있습니다.
+  처음(ko12)에는 섞은 글씨가 정자체처럼 반듯했습니다. 합성 필체의 획이 곧고(획 양 끝 거리 ÷ 획 길이 0.69, 필자는 0.53) 글자를
+  넓게 띄워 썼기(글자 폭이 높이의 0.99배, 필자는 0.75배) 때문입니다. 합성 필체를 필자에 맞게 고쳐 다시 학습한 것이 ko16입니다.
 - 자모 단위 입력(`--jamo`). 원래 모델은 글자를 UTF-8 바이트로 받습니다. 데이터에 나오는 음절은 11,172개 중 1,534개라서
   바이트로 받으면 본 적 없는 음절(뷁, 읊, 쌍시옷 홀로 등)을 제대로 못 씁니다. 음절을 초성, 중성, 종성 토큰으로 풀어 주면 자모는 모두
   데이터에 있으므로 처음 보는 음절도 조합해서 씁니다. 학습(`pengpt.py`), numpy 추론(`inference/pen.py`), 웹(`web/index.html`)이
@@ -30,7 +32,9 @@
   시작해 왼쪽으로 돌림)대로 획을 정해 두고, 모음 모양에 따라 초성, 중성, 받침 자리를 나눠 11,172자를 모두 조합합니다. 필체 12개
   (`print0`~`print11`)가 저마다 기울기와 폭, 획이 휘는 정도, 초성과 받침 크기가 다르고, 일부는 ㄹ을 한 획으로, ㅁ을 두 획으로 쓰거나
   자모 안의 획을 이어 씁니다. 실제 데이터에 없던 조합(ㅣ 아래 ㄲ 받침 같은 것)을 모델이 보게 됩니다. `print` 필체를 고르면 획을
-  또박또박 끊어서 씁니다.
+  또박또박 끊어서 씁니다. ko16부터는 사람 손처럼 씁니다(`--human 1`, 기본값). 가로획은 오른쪽으로 올라가며 위로 살짝 휘고, 세로획은
+  활처럼 휘고, 모서리는 둥글고, 획을 이을 때는 가던 방향으로 이어 곡선으로 돌아 들어갑니다. 글자는 필자처럼 붙여 쓰고 크기와 높이가
+  들쭉날쭉합니다. ㅗ, ㅜ 위의 쌍자음은 넓게 써서 ㅉ이 ㅆ처럼 찌그러지지 않게 했습니다. `--human 0`은 ko7~ko12가 배운 예전 필체를 그대로 만듭니다.
 - 사람다운 배치. 실제 줄에서 잰 어절 간격 분포, 기준선 흔들림, 줄 기울기를 `data/korean_layout.json`에 담아 팩 파일에 넣고,
   numpy 추론과 웹이 그대로 씁니다. 간격은 글자 높이의 3분의 1(0.07)보다 좁히지 않아 단어끼리 붙어 보이지 않습니다.
 - Windows에서 학습. flash attention이 없는 Windows용 torch에서 head 크기를 8의 배수로 맞춰 효율적인 커널을 쓰게 했고,
@@ -44,9 +48,9 @@
 
 ![ko6와 ko9](static/ko_jamo.png)
 
-![ko9의 print3 필체](static/ko_print.png)
+![ko16의 print3 필체](static/ko_print.png)
 
-![위 ko9, 아래 ko_neat: ㅈ이 ㄱ처럼 보이던 것](static/ko_neat.png)
+![ko9, ko12의 정자체 60%(반듯함), ko16의 정자체 60%(지금 웹)](static/ko_neat.png)
 
 ## 결과
 
@@ -71,10 +75,14 @@ ko9는 온도를 낮출수록 더 잘 읽힙니다. 온도 0.15(웹 기본값)�
 | ko9 `ko` | 0.5685 | 29.2% | 18.9% | 36% | 71.6% |
 | ko12 `ko` (OCR로 고른 데이터) | 0.5723 | 26.5% | 18.7% | 39% | 72.8% |
 | ko12, 정자체 50% | 0.5952 | 12.2% | 12.8% | 21% | 69.1% |
-| ko12, 정자체 60% (`ko_neat`, 웹 기본) | 0.6479 | 9.5% | 11.5% | 19% | 69.8% |
+| ko12, 정자체 60% | 0.6479 | 9.5% | 11.5% | 19% | 69.8% |
+| ko16 `ko` (사람다운 합성 필체) | 0.5720 | 28.7% | 19.1% | 35% | 73.6% |
+| ko16, 정자체 60% (`ko_neat`, 웹 기본) | 0.6511 | 13.6% | 13.9% | 36% | 70.3% |
 
-정자체를 섞으면 손실이 커집니다. 필자의 실제 획과 덜 닮게 쓴다는 뜻이고 읽기 쉬워진 만큼의 대가입니다. 50%에서는 샘플에 따라 ㅈ이
-아직 ㄱ처럼 나와서 60%로 정했습니다.
+정자체를 섞으면 손실이 커집니다. 필자의 실제 획과 덜 닮게 쓴다는 뜻이고 읽기 쉬워진 만큼의 대가입니다. ko12에 섞은 글씨는 가장
+잘 읽히지만 정자체처럼 반듯합니다. 그래서 획이 휘고 글자가 붙는 ko16으로 바꿨습니다. ko16에 섞은 글씨는 획 직선도가 0.69로 ko12(0.72)보다
+덜 곧고, 글자 사이가 필자처럼 좁습니다. ㅈ 판독 오류는 OCR로 재면 36%입니다. 그래도 눈으로 보면 '족', '조', '좀'의 ㅈ이 ㄱ으로 보이던 것은
+사라졌습니다(위 그림). OCR은 정자체로 또박또박 쓴 '족'도 '좀'으로 읽습니다. 글자가 서로 붙는 손글씨의 ㅈ에는 더 엄격합니다.
 
 해 봤지만 효과가 없었던 것:
 
@@ -84,6 +92,10 @@ ko9는 온도를 낮출수록 더 잘 읽힙니다. 온도 0.15(웹 기본값)�
 - OCR이 잘 읽는 단어 두 배로 넣기(ko11). 단어 판독 오류 28.7%로 ko12(26.5%)만 못했고, ㅈ은 39%로 그대로였습니다.
 - ㅈ을 다른 자음으로 읽힌 단어 빼기(ko13, `tools/neat.py keep --misread ㅈ`). ㅈ은 33%로 조금 나아졌지만 단어 판독 오류가 28.2%로
   ko12보다 나빴습니다. 단어 가운데 있는 ㅈ은 어느 획인지 가를 수 없어서 데이터로는 손이 닿지 않습니다.
+- 두 번째 필자(`rm-990e`) 쪽으로 섞기. 획은 덜 곧아지지만 50%에서 단어 판독 오류 26.8%, ㅈ 31%로 거의 나아지지 않았습니다.
+- 획을 부드럽게 그리기(Chaikin). 모델이 내는 점이 이미 촘촘해서 눈에 띄는 차이가 없었습니다.
+- 휘기만 하고 글자를 띄워 쓰는 합성 필체(ko14). 60%에서 직선도 0.70으로 거의 그대로였고 여전히 정자체처럼 보였습니다.
+- 글자를 붙여 쓰는 합성 필체(ko15). 사람 글씨처럼 보였지만 ㅉ이 ㅆ처럼 찌그러져 '쪽'이 '쏙'에 가까웠습니다. ko16에서 고쳤습니다.
 
 ## 써 보기
 
@@ -105,23 +117,26 @@ COMMON="--preset mix --no-graphs --gpu_memory 0.85 --max_seq_length 384 --max_te
   --matrix_lr 0.02 --embedding_lr 0.03 --learning_rate 3e-3"
 python pengpt.py train $COMMON --steps 5000 --init ckpt/hand.pt \
   --dataset data/korean.hand.parquet,data/rmpp.hand.parquet:3 --out_dir out/ko6                  # RTX 4060에서 약 13분
-python -m tools.hangul_print --src data/korean.hand.parquet --random 30000 --out data/print.hand.parquet
+python -m tools.hangul_print --src data/korean.hand.parquet --random 30000 --human 0 --out data/print.hand.parquet
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python pengpt.py train $COMMON --steps 8000 --init out/ko6/last.pt --label_drop 0.1 \
   --dataset data/korean.hand.parquet,data/rmpp.hand.parquet:3,data/print.hand.parquet:0.4 --out_dir out/ko8
 python -m tools.realign --checkpoint out/ko8/last.pt             # data/korean2.hand.parquet
-python -m tools.hangul_print --random 30000                      # data/print.hand.parquet, korean2의 단어로
+python -m tools.hangul_print --random 30000 --human 0            # data/print.hand.parquet, korean2의 단어로
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python pengpt.py train $COMMON --steps 6000 --init out/ko6/last.pt \
   --dataset data/korean2.hand.parquet,data/rmpp.hand.parquet:3,data/print.hand.parquet:0.4 --out_dir out/ko9   # 약 21분
 python -m tools.neat score                                       # data/korean2.ocr.json, EasyOCR로 약 7분
 python -m tools.neat keep --max_error 0.5                        # data/korean3.hand.parquet, 17,791단어
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python pengpt.py train $COMMON --steps 6000 --init out/ko6/last.pt \
   --dataset data/korean3.hand.parquet:1.378,data/rmpp.hand.parquet:3,data/print.hand.parquet:0.4 --out_dir out/ko12  # ko 비중을 ko9와 같게
-python -m tools.pack --checkpoint out/ko12/last.pt --out hand_ko.npz --bits 8 --layout data/korean_layout.json --writer ko --neat 0.6
+python -m tools.hangul_print --random 30000                      # 사람다운 합성 필체(--human 1)
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python pengpt.py train $COMMON --steps 6000 --init out/ko6/last.pt \
+  --dataset data/korean3.hand.parquet:1.378,data/rmpp.hand.parquet:3,data/print.hand.parquet:0.4 --out_dir out/ko16  # 약 18분
+python -m tools.pack --checkpoint out/ko16/last.pt --out hand_ko.npz --bits 8 --layout data/korean_layout.json --writer ko --neat 0.6
 python web/words.py bundle --hand hand_ko.npz --sketch "" --words "" --out web/pengpt.npz
-python -m tools.korean legible --checkpoints out/ko12/last.pt --temperatures 0.3 --top_k 3             # 판독률
-python -m tools.korean legible --unseen --checkpoints out/ko12/last.pt --temperatures 0.3 --top_k 3
-python -m tools.korean legible --single --n 400 --checkpoints out/ko12/last.pt --temperatures 0.15     # 한 글자씩
-python -m tools.korean sample --checkpoint out/ko9/last.pt,out/ko12/last.pt --neat 0,0.6 --writer ko \
+python -m tools.korean legible --checkpoints out/ko16/last.pt --temperatures 0.3 --top_k 3             # 판독률
+python -m tools.korean legible --unseen --checkpoints out/ko16/last.pt --temperatures 0.3 --top_k 3
+python -m tools.korean legible --single --n 400 --checkpoints out/ko16/last.pt --temperatures 0.15     # 한 글자씩
+python -m tools.korean sample --checkpoint out/ko9/last.pt,out/ko12/last.pt,out/ko16/last.pt --neat 0,0.6,0.6 --writer ko \
   --text "가족과 민족, 조선을 좋아하는 존재|주말에 좀 쉬자" --temperatures 0.15 --layout data/korean_layout.json --out static/ko_neat.png
 ```
 

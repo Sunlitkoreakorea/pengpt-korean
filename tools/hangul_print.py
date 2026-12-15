@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from strokes import save_strokes  # noqa: E402
 
 HEIGHT, SPACING = 0.20, 0.01
+HUMAN = 1.0  # how much the hands curve as people's do (Hand); 0 for the straighter hands of before
 CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
 JUNG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
 JONG = "ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"
@@ -116,7 +117,14 @@ def syllable(c, forms=SINGLE, first_size=1.0, last_size=1.0):
         first, vowel, last = CHO[i // 588], JUNG[i // 28 % 21], (" " + JONG)[i % 28].strip()
         shape = "tall" if vowel in TALL else "flat" if vowel in FLAT else "both"
         box = BOXES[shape, bool(last)]
-        out = place(consonant(first, forms), shrink(box["first"], first_size))
+        first_box = shrink(box["first"], first_size)
+        if HUMAN and first in PAIRS and shape != "tall":
+            # a doubled consonant over a vowel below is written wider than one consonant, or its two halves come out too narrow to
+            # tell apart (ㅉ reads as ㅆ)
+            x0, y0, x1, y1 = first_box
+            half = (x1 - x0) * (1 + 0.45 * HUMAN) / 2
+            first_box = (max(0.0, (x0 + x1) / 2 - half), y0, min(1.0, (x0 + x1) / 2 + half), y1)
+        out = place(consonant(first, forms), first_box)
         flat, tall = (BOTH[vowel] if shape == "both" else (vowel if shape == "flat" else "", vowel if shape == "tall" else ""))
         if flat:
             out += place([FLAT[flat]], box["flat"])
@@ -162,6 +170,17 @@ def chaikin(p, times):
     return p
 
 
+def bridge(prev, nxt):
+    """Where the pen runs on from one stroke to the next without lifting: it carries on the way it was going, then bends round to
+    the next stroke's start (a quadratic curve), rather than jumping there in a straight line."""
+    a, b = prev[-1], nxt[0]
+    go = prev[-1] - prev[-2] if len(prev) > 1 else b - a
+    go = go / max(np.hypot(*go), 1e-9)
+    c = a + go * 0.35 * np.hypot(*(b - a))
+    t = np.linspace(0, 1, 8)[1:-1, None]
+    return (1 - t) ** 2 * a + 2 * (1 - t) * t * c + t ** 2 * b
+
+
 class Hand:
     """One rule-made hand, drawn once from seed: how slanted, wide, shaky, curved and spaced it writes, the forms it gives some letters,
     how big its first and last consonants are, and how often it runs on from one stroke of a letter to the next without lifting."""
@@ -173,6 +192,16 @@ class Hand:
         self.bow, self.round, self.link = r.uniform(0.0, 0.05), int(r.integers(0, 3)), r.choice([0.0, 0.0, r.uniform(0.1, 0.5)])
         self.first_size, self.last_size = r.uniform(0.85, 1.1), r.uniform(0.8, 1.1)
         self.forms = {**SINGLE, **{c: v for c, v in VARIANTS.items() if r.random() < 0.4}}
+        # how a hand curves, as people do: horizontal strokes rise to the right and arch up, vertical ones bow, corners are round and
+        # strokes run on into the next. HUMAN scales all of it; 0 writes as the hands did before.
+        h = HUMAN
+        self.bow += h * r.uniform(0.01, 0.035)
+        self.round += int(round(h * r.integers(1, 3)))
+        self.link = max(self.link, h * r.uniform(0.3, 0.8))
+        self.rise, self.arch, self.sag = h * r.uniform(0.03, 0.1), h * r.uniform(0.02, 0.06), h * r.uniform(-0.05, 0.05)
+        # and set syllables as close as the Korean writer does (a syllable about 0.75 of its height across, not 1), less evenly
+        self.wide, self.gap = (1 - h) * self.wide + h * r.uniform(0.66, 0.84), (1 - h) * self.gap + h * r.uniform(-0.06, 0.02)
+        self.size_spread, self.drift = 1 + h, 0.03 + 0.02 * h
 
     def stroke(self, s, rng):
         p = np.asarray(s, float)
@@ -182,6 +211,15 @@ class Hand:
         p = chaikin(p + rng.normal(0, self.shake, (len(p), 2)), self.round)
         p = resample(p, 0.02)
         t = np.linspace(0, 1, len(p))
+        if self.rise or self.arch or self.sag:
+            # y grows downward: a rising stroke goes up (less y) as it goes right, an arch bulges up, a sag bows a vertical sideways
+            run, size = p[:, 0] - p[0, 0], np.hypot(*(p[-1] - p[0]))
+            across = abs(p[-1, 0] - p[0, 0]) > 1.5 * abs(p[-1, 1] - p[0, 1])
+            down = abs(p[-1, 1] - p[0, 1]) > 1.5 * abs(p[-1, 0] - p[0, 0])
+            if across:
+                p[:, 1] -= self.rise * rng.uniform(0.5, 1.5) * run + self.arch * size * rng.uniform(0.5, 1.5) * np.sin(np.pi * t)
+            elif down:
+                p[:, 0] += self.sag * size * rng.uniform(0.5, 1.5) * np.sin(np.pi * t)
         d = np.gradient(p, axis=0)
         n = np.c_[-d[:, 1], d[:, 0]] / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
         return p + n * (rng.normal(0, self.bow) * np.sin(np.pi * t))[:, None]
@@ -194,15 +232,15 @@ class Hand:
             got = syllable(c, self.forms, self.first_size, self.last_size)
             if got is None:
                 return None
-            scale, angle = rng.uniform(0.9, 1.06), np.radians(rng.normal(0, self.tilt))
+            scale, angle = 0.98 + self.size_spread * rng.uniform(-0.08, 0.08), np.radians(rng.normal(0, self.tilt))
             rot = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
-            dy = rng.normal(0, 0.03)
+            dy = rng.normal(0, self.drift)
             for group in got:
                 strokes = [self.stroke(s, rng) for s in group]
                 joined = [strokes[0]]
                 for q in strokes[1:]:
                     if np.hypot(*(q[0] - joined[-1][-1])) < 0.6 and rng.random() < self.link:
-                        joined[-1] = np.vstack([joined[-1], q])
+                        joined[-1] = np.vstack([joined[-1], bridge(joined[-1], q) if HUMAN else np.zeros((0, 2)), q])
                     else:
                         joined.append(q)
                 for p in joined:
@@ -275,15 +313,19 @@ def look(args):
 
 
 def main():
+    global HUMAN
     p = argparse.ArgumentParser()
     p.add_argument("--out", default="data/print.hand.parquet")
     p.add_argument("--random", type=int, default=20000, help="words of random syllables, besides the words of the Korean data")
     p.add_argument("--src", default="data/korean2.hand.parquet", help="the real words to write besides random ones")
     p.add_argument("--hands", type=int, default=12)
+    p.add_argument("--human", type=float, default=HUMAN, help="how much the hands curve and close up as people's do; 0 for the straight, "
+                   "widely set hands ko7 to ko12 were trained with")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--look", default="", help="draw --text to this figure instead of building the data")
     p.add_argument("--text", default="있다 없다 읎 었 있 윆 읶|밖 겪다 섞어 깎|쌍시옷 했었다 있었지|뷁휅쉥홝웕웱|하늘을 우러러 한 점 부끄럼이 없기를|꽃밭 닭볶음 앉았다 읊었다")
     args = p.parse_args()
+    HUMAN = args.human
     (look if args.look else build)(args)
 
 
