@@ -75,7 +75,6 @@ def test_encode_decode_roundtrip():
 
 def test_decoded_strokes_are_curves_that_keep_their_points_their_ends_and_their_sharp_tips():
     from inference import pen as mini
-    from pengpt import _smooth_strokes
     from strokes import curves
     st, rng = ScribeTokenizer(grid=0.02), np.random.default_rng(0)
     for _ in range(30):
@@ -84,7 +83,7 @@ def test_decoded_strokes_are_curves_that_keep_their_points_their_ends_and_their_
         assert out.shape == raw.shape and (out[:, 2] == raw[:, 2]).all() and np.abs(out[:, :2] - raw[:, :2]).max() < 6 * st.grid
         for a, b in _stroke_spans(raw[:, 2]):
             assert np.allclose(out[[a, b - 1], :2], raw[[a, b - 1], :2]) or np.hypot(*(raw[a, :2] - raw[b - 1, :2])) < st.grid
-        assert np.array_equal(out, mini.curves(_smooth_strokes(raw), st.grid))
+        assert np.array_equal(out, mini.softs(raw, st.grid))
     stem = st.decode_word([DOWN, *[6] * 10, *[2] * 10, UP])
     assert np.ptp(stem[:, 1]) > 9.3 * st.grid and np.abs(stem[:, 0]).max() < 1e-9
     ring = [d for d in (0, 1, 2, 3, 4, 5, 6, 7) for _ in range(4)]

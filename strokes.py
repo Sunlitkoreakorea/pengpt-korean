@@ -314,10 +314,82 @@ def curves(points, grid):
     return out
 
 
+SOFT = 1.4  # how far, in grid cells, soft blurs a stroke's walk
+
+
+def soft(s, grid, sigma=SOFT):
+    """A stroke's grid walk as a smooth curve with as many points. The walk is cut at its sharp turns (tips, as in curve), and each
+    piece is sampled every quarter cell and blurred with a Gaussian of sigma cells: the steps of the grid go and the gentle bends of
+    the hand stay. curve instead keeps only the corners a straight line misses by half a cell and rounds them, which on letters a few
+    cells tall leaves straight lines between rounded corners. A piece that closes on itself (an o) is blurred round its loop; others
+    keep their ends, as the walk is mirrored through each end before blurring."""
+    u = s[np.concatenate([[True], (np.diff(s, axis=0) != 0).any(1)])]
+    if not grid or len(u) < 3:
+        return s
+    keep = corners(u, grid / 2)
+    c, m = u[keep], len(keep)
+    a, b = c[1:-1] - c[:-2], c[2:] - c[1:-1]
+    sharp = lambda a, b: a[..., 0] * b[..., 0] + a[..., 1] * b[..., 1] <= -0.5 * np.sqrt((a[..., 0] * a[..., 0] + a[..., 1] * a[..., 1]) * (b[..., 0] * b[..., 0] + b[..., 1] * b[..., 1]))
+    cuts = [0, *(keep[k] for k in 1 + np.flatnonzero(sharp(a, b))), len(u) - 1]
+    gap = u[-1] - u[0]
+    loop = m > 4 and len(cuts) == 2 and np.sqrt(gap[0] * gap[0] + gap[1] * gap[1]) < grid and not sharp(c[0] - c[-2], c[1] - c[0])
+    width = 4 * sigma
+    pieces = []
+    for i, j in zip(cuts[:-1], cuts[1:]):
+        q = u[i:j + 1]
+        if loop:
+            q = np.concatenate([q[:-1], q[:1]]) if np.sqrt(gap[0] * gap[0] + gap[1] * gap[1]) == 0 else np.concatenate([q, q[:1]])
+        r = resample(q, max(int(np.ceil(lengths(q)[-1] / (grid / 4))), 1))
+        k = min(int(np.ceil(3 * width)), len(r) - 1 - loop)
+        if k > 0:
+            x = np.arange(-k, k + 1)
+            w = np.exp(-0.5 * (x / width) ** 2)
+            w = w / w.sum()
+            if loop:
+                pad = np.concatenate([r[-1 - k:-1], r[:-1], r[:k]])
+            else:
+                pad = np.concatenate([2 * r[0] - r[k:0:-1], r, 2 * r[-1] - r[-2:-k - 2:-1]])
+            r = np.stack([np.convolve(pad[:, 0], w, "valid"), np.convolve(pad[:, 1], w, "valid")], 1)
+            if loop:
+                r = np.concatenate([r, r[:1]])
+            else:
+                r[0], r[-1] = q[0], q[-1]
+        pieces.append(r)
+    ends = np.cumsum([lengths(q)[-1] for q in pieces])
+    if not ends[-1]:
+        return s
+    n = np.maximum(np.diff(np.concatenate([[0], np.floor(ends / ends[-1] * (len(s) - 1) + 0.5)])).astype(int), 1)
+    while n.sum() > len(s) - 1:
+        n[n.argmax()] -= 1
+    return np.concatenate([resample(q, k)[1 if i else 0:] for i, (q, k) in enumerate(zip(pieces, n))])
+
+
+def softs(points, grid):
+    out = np.array(points, float).reshape(-1, 3)
+    edges = np.diff(np.r_[0, out[:, 2] == 1, 0])
+    for a, b in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)):
+        out[a:b, :2] = soft(out[a:b, :2], grid)
+    return out
+
+
+def through(s, k=6):
+    """The curve through a stroke's points as a pen would draw it, k points to each segment: a Catmull-Rom spline, as the page draws
+    its strokes, instead of straight lines from point to point."""
+    s = np.asarray(s, float)[:, :2]
+    if len(s) < 3:
+        return s
+    p = np.concatenate([s[:1], s, s[-1:]])
+    t = (np.arange(k) / k)[:, None, None]
+    a, b, c, d = p[:-3], p[1:-2], p[2:-1], p[3:]
+    out = 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t ** 2 + (3 * b - a - 3 * c + d) * t ** 3)
+    return np.concatenate([out.transpose(1, 0, 2).reshape(-1, 2), s[-1:]])
+
+
 def plot(ax, strokes, color="k", lw=0.9):
     for st in strokes:
         st = np.asarray(st)
         if len(st) > 1:
+            st = through(st)
             ax.plot(st[:, 0], -st[:, 1], color=color, lw=lw, solid_capstyle="round")
         elif len(st):
             ax.plot(st[:, 0], -st[:, 1], "o", color=color, ms=1.6 * lw, markeredgewidth=0)
