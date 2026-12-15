@@ -271,6 +271,11 @@ def legible(args):
                 rng = np.random.default_rng(0)
                 texts = ["".join(rng.choice(pool, rng.integers(2, 4))) for _ in range(args.n)]
                 print(f"{len(pool)} syllables never written in the data", flush=True)
+            elif args.single:
+                from collections import Counter
+                count = Counter(c for t in test.bank_texts for c in t if "가" <= c <= "힣")
+                texts = [c for c, _ in count.most_common(args.n)]
+                print(f"the {len(texts)} syllables the data has most, each written alone", flush=True)
             else:
                 pick = np.random.default_rng(0).permutation(test.indices)[:args.n]
                 texts = [test.bank_texts[i] for i in pick]
@@ -391,14 +396,21 @@ def sample(args):
     font()
     stats = json.load(open(args.layout)) if args.layout else None
     texts, temps, paths = args.text.split("|"), [float(t) for t in args.temperatures.split(",")], args.checkpoint.split(",")
-    rows = [(text, path, t) for text in texts for path in paths for t in temps]
+    rows = [(text, i, t) for text in texts for i in range(len(paths)) for t in temps]
     fig, axes = plt.subplots(len(rows), 1, figsize=(10, 0.9 * len(rows)), squeeze=False)
-    for path in paths:
+    neats = [float(v) for v in args.neat.split(",")] if args.neat else [0.0]
+    neats = neats * len(paths) if len(neats) == 1 else neats
+    assert len(neats) == len(paths), "--neat takes one share, or one for each checkpoint"
+    for i, (path, neat) in enumerate(zip(paths, neats)):
         model, data, cfg, ckpt = P.load_for_sampling(path, P.resolve_device("auto"))
         model.eval()
-        name = os.path.basename(os.path.dirname(path))
+        name = os.path.basename(os.path.dirname(path)) + (f", {neat:.0%} print" if neat else "")
+        if neat:  # as tools/pack.py --neat packs it: the print hands' mean style mixed into the writer's
+            E = model.source_emb.weight.data
+            prints = [P.source_id(data, s) for s in data.sources if s.startswith("print")]
+            E[P.source_id(data, args.writer)] = (1 - neat) * E[P.source_id(data, args.writer)] + neat * E[prints].mean(0)
         for k, (text, where, t) in enumerate(rows):
-            if where != path:
+            if where != i:
                 continue
             params = P.SampleParams(temperature=t or 1.0, top_k=args.top_k or None, do_sample=t > 0, source=args.writer, seed=args.seed, space_width=args.space,
                                     guidance=args.guidance if cfg.label_drop > 0 else None,
@@ -516,6 +528,7 @@ def main():
     q.add_argument("--seed", type=int, default=0)
     q.add_argument("--top_k", type=int, default=0)
     q.add_argument("--guidance", type=float, default=None, help="for a model trained with --label_drop; 2 when not given")
+    q.add_argument("--neat", default="", help="share of the print hands' mean style mixed into --writer, as tools/pack.py --neat; one, or one for each checkpoint")
     q.add_argument("--out", default="out/ko_samples.png")
     s_ = sub.add_parser("layout")
     s_.add_argument("--src", default="data/raw_ko/recordings.parquet")
@@ -528,6 +541,8 @@ def main():
     g.add_argument("--top_k", type=int, default=0)
     g.add_argument("--guidance", default="1", help="for a model trained with --label_drop: guidances to try, separated by commas")
     g.add_argument("--unseen", action="store_true", help="words made of syllables the data never has, in place of held-out words")
+    g.add_argument("--single", action="store_true", help="the --n syllables the data has most, each alone: how well letters are shaped, "
+                   "with no word around them for the reader to guess from")
     g.add_argument("--out", default="out/korean_legible.md")
     k_ = sub.add_parser("strokes")
     k_.add_argument("--checkpoint", default="out/ko5/last.pt")

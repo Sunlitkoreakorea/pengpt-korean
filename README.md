@@ -6,7 +6,7 @@
 
 웹 데모: https://sunlitkoreakorea.github.io/pengpt-korean/
 
-![ko9가 쓴 문장](static/ko_samples.png)
+![웹 기본 필체 ko_neat(ko12에 정자체 60%)가 쓴 문장](static/ko_samples.png)
 
 ## 바꾼 것
 
@@ -16,6 +16,12 @@
 - 모델로 다시 자르기(`tools/realign.py`). 규칙으로 자르면 빈칸 위치가 애매한 줄 4분의 1을 버리게 됩니다. 가끔 쉼표나 '는' 같은 조각이
   옆 단어에 붙기도 합니다. 줄마다 자르는 후보를 여럿 만들어 학습된 모델이 가장 그럴듯하다고 보는 것을 고르게 했더니, 버리던 줄 1,423개를
   되살렸고 잘못 자른 31줄을 바로잡았습니다. 판독률을 재는 테스트 단어가 든 줄은 빼 두어서 평가가 섞이지 않습니다.
+- OCR로 고른 데이터(`tools/neat.py`). 필자는 빨리 쓸 때 글자를 흘립니다. EasyOCR로 실제 단어 24,516개를 모두 읽혀서, 자모의 절반 넘게
+  틀리게 읽히는 단어 6,725개를 빼고 학습했습니다(ko12). 필체는 그대로이고 글자가 덜 뭉개집니다.
+- 정자체 섞기(`tools/pack.py --neat`). 필자는 ㅈ을 두 가지로 씁니다. 두 번째 획을 꺾이는 곳에서 오른쪽 아래로 긋는 ㅈ과, 오른쪽 위에
+  가로 점을 찍는 ㅈ입니다. 모델은 뒤의 것을 골라서 '족'이 '곡', '조'가 '고'처럼 보였습니다. 데이터를 골라서는 고쳐지지 않았습니다.
+  모델에는 필체마다 벡터가 하나씩 있습니다. `ko` 벡터에 합성 필체 12개의 평균 벡터를 60% 섞어 `ko_neat`라는 필체를 하나 더 만들었습니다.
+  손떨림과 기울기는 필자 것이 남고, 자모의 짜임은 표준 필순 쪽으로 갑니다. 웹은 이 필체로 열리고, 원래 `ko`도 고를 수 있습니다.
 - 자모 단위 입력(`--jamo`). 원래 모델은 글자를 UTF-8 바이트로 받습니다. 데이터에 나오는 음절은 11,172개 중 1,534개라서
   바이트로 받으면 본 적 없는 음절(뷁, 읊, 쌍시옷 홀로 등)을 제대로 못 씁니다. 음절을 초성, 중성, 종성 토큰으로 풀어 주면 자모는 모두
   데이터에 있으므로 처음 보는 음절도 조합해서 씁니다. 학습(`pengpt.py`), numpy 추론(`inference/pen.py`), 웹(`web/index.html`)이
@@ -30,7 +36,7 @@
 - Windows에서 학습. flash attention이 없는 Windows용 torch에서 head 크기를 8의 배수로 맞춰 효율적인 커널을 쓰게 했고,
   데이터 로더는 fork 대신 spawn을 씁니다. 8 GB GPU에서는 `--no-graphs --gpu_memory 0.85`와
   `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`로 메모리가 넘치지 않게 합니다.
-- 웹 데모. 손글씨 모델만 담은 번들을 지원합니다(그리기 쪽은 숨김). 기본 필체는 팩 파일에 적힌 `ko`입니다. 기본 온도는 0.15입니다.
+- 웹 데모. 손글씨 모델만 담은 번들을 지원합니다(그리기 쪽은 숨김). 기본 필체는 팩 파일에 적힌 `ko_neat`입니다. 기본 온도는 0.15입니다.
 
 ![모델로 다시 자르기: 왼쪽 규칙, 오른쪽 모델](static/ko_realign.png)
 
@@ -39,6 +45,8 @@
 ![ko6와 ko9](static/ko_jamo.png)
 
 ![ko9의 print3 필체](static/ko_print.png)
+
+![위 ko9, 아래 ko_neat: ㅈ이 ㄱ처럼 보이던 것](static/ko_neat.png)
 
 ## 결과
 
@@ -55,11 +63,27 @@ top-k 3, `ko` 필체). 같은 사람이 실제로 쓴 글씨의 판독 오류는
 
 ko9는 온도를 낮출수록 더 잘 읽힙니다. 온도 0.15(웹 기본값)에서 29.7%와 71.9%, 온도 0에서 29.1%와 71.3%입니다.
 
+아래는 웹 기본값인 온도 0.15(top-k 없음)로 다시 쟀습니다. 한 글자씩은 데이터에 가장 많이 나오는 음절 400개를 하나씩 두 번 썼습니다.
+앞뒤 글자로 짐작할 수 없으니 글자 모양만 보게 됩니다. ㅈ은 그중 ㅈ으로 시작하는 36개입니다.
+
+| 필체 | 테스트 단어 손실 | 단어 400개 | 한 글자씩 | ㅈ으로 시작하는 글자 | 데이터에 없는 음절 |
+|---|---|---|---|---|---|
+| ko9 `ko` | 0.5685 | 29.2% | 18.9% | 36% | 71.6% |
+| ko12 `ko` (OCR로 고른 데이터) | 0.5723 | 26.5% | 18.7% | 39% | 72.8% |
+| ko12, 정자체 50% | 0.5952 | 12.2% | 12.8% | 21% | 69.1% |
+| ko12, 정자체 60% (`ko_neat`, 웹 기본) | 0.6479 | 9.5% | 11.5% | 19% | 69.8% |
+
+정자체를 섞으면 손실이 커집니다. 필자의 실제 획과 덜 닮게 쓴다는 뜻이고 읽기 쉬워진 만큼의 대가입니다. 50%에서는 샘플에 따라 ㅈ이
+아직 ㄱ처럼 나와서 60%로 정했습니다.
+
 해 봤지만 효과가 없었던 것:
 
 - 음절당 획 수 힌트(`--hint`, ko5). 필체가 한 사람이라 획 수가 거의 변하지 않아(음절당 3.6획 안팎) 힌트를 줘도 그대로였습니다.
 - classifier-free guidance(`--label_drop 0.1`, ko8). guidance 1에서 29.3%이던 판독 오류가 1.5, 2, 3에서 34%, 36%, 47%로 늘었습니다.
 - dropout 0.2(ko10). 합성 필체 쪽 손실은 줄었지만 `ko` 필체의 테스트 단어 손실은 0.5707로 ko9보다 나빴습니다.
+- OCR이 잘 읽는 단어 두 배로 넣기(ko11). 단어 판독 오류 28.7%로 ko12(26.5%)만 못했고, ㅈ은 39%로 그대로였습니다.
+- ㅈ을 다른 자음으로 읽힌 단어 빼기(ko13, `tools/neat.py keep --misread ㅈ`). ㅈ은 33%로 조금 나아졌지만 단어 판독 오류가 28.2%로
+  ko12보다 나빴습니다. 단어 가운데 있는 ㅈ은 어느 획인지 가를 수 없어서 데이터로는 손이 닿지 않습니다.
 
 ## 써 보기
 
@@ -88,10 +112,17 @@ python -m tools.realign --checkpoint out/ko8/last.pt             # data/korean2.
 python -m tools.hangul_print --random 30000                      # data/print.hand.parquet, korean2의 단어로
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python pengpt.py train $COMMON --steps 6000 --init out/ko6/last.pt \
   --dataset data/korean2.hand.parquet,data/rmpp.hand.parquet:3,data/print.hand.parquet:0.4 --out_dir out/ko9   # 약 21분
-python -m tools.pack --checkpoint out/ko9/last.pt --out hand_ko.npz --bits 8 --layout data/korean_layout.json --writer ko
+python -m tools.neat score                                       # data/korean2.ocr.json, EasyOCR로 약 7분
+python -m tools.neat keep --max_error 0.5                        # data/korean3.hand.parquet, 17,791단어
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python pengpt.py train $COMMON --steps 6000 --init out/ko6/last.pt \
+  --dataset data/korean3.hand.parquet:1.378,data/rmpp.hand.parquet:3,data/print.hand.parquet:0.4 --out_dir out/ko12  # ko 비중을 ko9와 같게
+python -m tools.pack --checkpoint out/ko12/last.pt --out hand_ko.npz --bits 8 --layout data/korean_layout.json --writer ko --neat 0.6
 python web/words.py bundle --hand hand_ko.npz --sketch "" --words "" --out web/pengpt.npz
-python -m tools.korean legible --checkpoints out/ko9/last.pt --temperatures 0.3 --top_k 3              # 판독률
-python -m tools.korean legible --unseen --checkpoints out/ko9/last.pt --temperatures 0.3 --top_k 3
+python -m tools.korean legible --checkpoints out/ko12/last.pt --temperatures 0.3 --top_k 3             # 판독률
+python -m tools.korean legible --unseen --checkpoints out/ko12/last.pt --temperatures 0.3 --top_k 3
+python -m tools.korean legible --single --n 400 --checkpoints out/ko12/last.pt --temperatures 0.15     # 한 글자씩
+python -m tools.korean sample --checkpoint out/ko9/last.pt,out/ko12/last.pt --neat 0,0.6 --writer ko \
+  --text "가족과 민족, 조선을 좋아하는 존재|주말에 좀 쉬자" --temperatures 0.15 --layout data/korean_layout.json --out static/ko_neat.png
 ```
 
 `ckpt/hand.pt`는 원래 PenGPT 릴리스의 손글씨 체크포인트입니다. ko8은 다시 자르기에만 쓰므로 `--label_drop`은 결과에 상관없습니다.
@@ -99,6 +130,7 @@ python -m tools.korean legible --unseen --checkpoints out/ko9/last.pt --temperat
 ## 한계
 
 - 실제 한국어 필체는 사실상 한 사람(흘림이 섞인 반흘림체)입니다. 합성 필체는 규칙으로 만든 것이라 사람 손글씨보다 반듯합니다.
+- `ko_neat`는 읽기 쉬운 대신 필자의 글씨보다 반듯합니다. 필자의 흘림까지 보고 싶으면 필체 목록에서 `ko`를 고르면 됩니다.
 - 영어 필체 1,192개도 그대로 들어 있지만, 이 필체들로 쓴 한국어는 모양이 덜 잡힙니다.
 - EasyOCR은 실제 손글씨도 37%를 틀리게 읽을 만큼 엄격하지 않은 잣대라, 모델끼리의 1~2%p 차이는 잡음일 수 있습니다.
 

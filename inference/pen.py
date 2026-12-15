@@ -127,10 +127,20 @@ def curves(points, grid):
     return out
 
 
-def export(checkpoint, out, bits=8, space=None, layout=None, writer=None):
+def export(checkpoint, out, bits=8, space=None, layout=None, writer=None, neat=0.0):
+    """neat: also keep the writer's style with this share of the print hands' mean style mixed in, as writer_neat, and open on it."""
     import torch
     c = torch.load(checkpoint, map_location="cpu", weights_only=True)
     m, d = c["model_config"], c["data_config"]
+    sources = list(c.get("sources", c.get("writers")))
+    if neat:
+        assert writer in sources, f"--neat mixes the print hands into --writer; no writer {writer} in {checkpoint}"
+        e = c["model"]["source_emb.weight"]
+        prints = [i for i, s in enumerate(sources) if s.startswith("print")]
+        assert prints, f"no print hands in {checkpoint} to mix in"
+        c["model"]["source_emb.weight"] = torch.cat([e, ((1 - neat) * e[sources.index(writer)] + neat * e[prints].mean(0))[None]])
+        sources.append(f"{writer}_neat")
+        writer = sources[-1]
     assert DIRECTIONS.tolist() == c["model"]["pen_deltas"][:8].tolist()
     assert not m.get("pen_pos_word") and not m.get("vision") and m.get("context_slots", 0) <= 1 and (m.get("context_slots") or not m.get("context_dim"))
     arrays = {}
@@ -151,10 +161,10 @@ def export(checkpoint, out, bits=8, space=None, layout=None, writer=None):
     if space:
         meta["space"] = float(space)
     if writer:
-        assert writer in c["sources"], f"no writer {writer} in {checkpoint}"
+        assert writer in sources, f"no writer {writer} in {checkpoint}"
         meta["writer"] = writer
     np.savez_compressed(out, meta=json.dumps(meta), merges=np.array(c["merges"], dtype=np.int16).reshape(-1, 3),
-                        writers=np.array(c.get("sources", c.get("writers"))), **arrays)
+                        writers=np.array(sources), **arrays)
 
 
 def fetch(path, name=None):
