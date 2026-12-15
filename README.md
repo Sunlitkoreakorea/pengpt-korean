@@ -6,7 +6,7 @@
 
 웹 데모: https://sunlitkoreakorea.github.io/pengpt-korean/
 
-![웹 기본 필체 ko_neat(ko16에 정자체 60%)가 쓴 문장](static/ko_samples.png)
+![웹 기본 필체 ko_neat(ko18, 필자의 또렷한 글씨 쪽으로 1.5배, 정자체 35%)가 쓴 문장](static/ko_samples.png)
 
 ## 바꾼 것
 
@@ -24,6 +24,12 @@
   손떨림과 기울기는 필자 것이 남고, 자모의 짜임은 표준 필순 쪽으로 갑니다. 웹은 이 필체로 열리고, 원래 `ko`도 고를 수 있습니다.
   처음(ko12)에는 섞은 글씨가 정자체처럼 반듯했습니다. 합성 필체의 획이 곧고(획 양 끝 거리 ÷ 획 길이 0.69, 필자는 0.53) 글자를
   넓게 띄워 썼기(글자 폭이 높이의 0.99배, 필자는 0.75배) 때문입니다. 합성 필체를 필자에 맞게 고쳐 다시 학습한 것이 ko16입니다.
+- 필자의 또렷한 글씨 쪽으로 옮기기(`tools/neat.py clear`, `tools/pack.py --toward`, ko18). 정자체를 많이 섞을수록 필자의 손맛이
+  빠집니다. 그래서 OCR이 하나도 틀리지 않고 읽는 필자의 단어 4,782개에 `ko_clear`라는 필체 이름을 따로 붙여 학습했습니다. 모델은
+  두 필체 벡터의 차이에 필자가 또박또박 쓸 때 달라지는 점을 담습니다. 웹의 `ko_neat`는 `ko`에서 `ko_clear` 쪽으로 그 거리의 1.5배를
+  가고 정자체를 35%만 섞은 필체입니다. 다만 필자는 ㅗ, ㅜ 위의 ㅈ을 또렷하게 쓸 때도 ㄱ에 점을 찍은 모양으로 씁니다. 그래서 이런 ㅈ이
+  든 단어는 `ko_clear`에서 빼고, 이 ㅈ으로 시작하는 단어 415개에서는 점 하나만 ㅈ의 오른쪽 다리(꺾인 획 가운데에서 오른쪽 아래로)로
+  다시 그려 `ko_clear`에 넣었습니다. 나머지 획은 필자가 쓴 그대로입니다.
 - 자모 단위 입력(`--jamo`). 원래 모델은 글자를 UTF-8 바이트로 받습니다. 데이터에 나오는 음절은 11,172개 중 1,534개라서
   바이트로 받으면 본 적 없는 음절(뷁, 읊, 쌍시옷 홀로 등)을 제대로 못 씁니다. 음절을 초성, 중성, 종성 토큰으로 풀어 주면 자모는 모두
   데이터에 있으므로 처음 보는 음절도 조합해서 씁니다. 학습(`pengpt.py`), numpy 추론(`inference/pen.py`), 웹(`web/index.html`)이
@@ -50,7 +56,7 @@
 
 ![ko16의 print3 필체](static/ko_print.png)
 
-![ko9, ko12의 정자체 60%(반듯함), ko16의 정자체 60%(지금 웹)](static/ko_neat.png)
+![ko9, ko16의 정자체 60%, ko18의 `ko_neat`(지금 웹)](static/ko_neat.png)
 
 ## 결과
 
@@ -77,12 +83,16 @@ ko9는 온도를 낮출수록 더 잘 읽힙니다. 온도 0.15(웹 기본값)�
 | ko12, 정자체 50% | 0.5952 | 12.2% | 12.8% | 21% | 69.1% |
 | ko12, 정자체 60% | 0.6479 | 9.5% | 11.5% | 19% | 69.8% |
 | ko16 `ko` (사람다운 합성 필체) | 0.5720 | 28.7% | 19.1% | 35% | 73.6% |
-| ko16, 정자체 60% (`ko_neat`, 웹 기본) | 0.6511 | 13.6% | 13.9% | 36% | 70.3% |
+| ko16, 정자체 60% | 0.6511 | 13.6% | 13.9% | 36% | 70.3% |
+| ko18 `ko` (`ko_clear`를 따로 배운 모델) | 0.5721 | 28.5% | 18.9% | 39% | 74.6% |
+| ko18, `ko_clear` 쪽 1.5배 | 0.5771 | 23.9% | 18.4% | 40% | 72.1% |
+| ko18, `ko_clear` 쪽 1.5배와 정자체 35% (`ko_neat`, 웹 기본) | 0.5903 | 19.3% | 15.6% | 40% | 72.1% |
 
-정자체를 섞으면 손실이 커집니다. 필자의 실제 획과 덜 닮게 쓴다는 뜻이고 읽기 쉬워진 만큼의 대가입니다. ko12에 섞은 글씨는 가장
-잘 읽히지만 정자체처럼 반듯합니다. 그래서 획이 휘고 글자가 붙는 ko16으로 바꿨습니다. ko16에 섞은 글씨는 획 직선도가 0.69로 ko12(0.72)보다
-덜 곧고, 글자 사이가 필자처럼 좁습니다. ㅈ 판독 오류는 OCR로 재면 36%입니다. 그래도 눈으로 보면 '족', '조', '좀'의 ㅈ이 ㄱ으로 보이던 것은
-사라졌습니다(위 그림). OCR은 정자체로 또박또박 쓴 '족'도 '좀'으로 읽습니다. 글자가 서로 붙는 손글씨의 ㅈ에는 더 엄격합니다.
+정자체를 섞으면 손실이 커집니다. 필자의 실제 획과 덜 닮게 쓴다는 뜻이고 읽기 쉬워진 만큼의 대가입니다. ko16에 정자체를 60% 섞은
+글씨는 잘 읽혔지만 여전히 반듯했습니다(획 직선도 0.69, 필자의 글씨를 같은 방식으로 재면 0.55). ko18의 `ko_neat`는 직선도 0.62로
+필자에 더 가깝고, 실제 테스트 단어로 잰 손실도 0.590으로 ko16(0.651)보다 필자의 손에 가깝습니다. 단어 판독 오류는 19.3%로
+ko16(13.6%)보다 높지만 ko9(29.2%)보다는 훨씬 낮습니다. ㅈ 판독 오류는 OCR로 재면 40%입니다. 그래도 눈으로 보면 '족', '조', '좀'의
+ㅈ에 오른쪽 다리가 생겼습니다(위 그림). OCR은 정자체로 또박또박 쓴 '족'도 '좀'으로 읽어서 이 칸은 잡음이 큽니다.
 
 해 봤지만 효과가 없었던 것:
 
@@ -96,6 +106,8 @@ ko9는 온도를 낮출수록 더 잘 읽힙니다. 온도 0.15(웹 기본값)�
 - 획을 부드럽게 그리기(Chaikin). 모델이 내는 점이 이미 촘촘해서 눈에 띄는 차이가 없었습니다.
 - 휘기만 하고 글자를 띄워 쓰는 합성 필체(ko14). 60%에서 직선도 0.70으로 거의 그대로였고 여전히 정자체처럼 보였습니다.
 - 글자를 붙여 쓰는 합성 필체(ko15). 사람 글씨처럼 보였지만 ㅉ이 ㅆ처럼 찌그러져 '쪽'이 '쏙'에 가까웠습니다. ko16에서 고쳤습니다.
+- `ko_clear`만 따로 배우기(ko17, ㅈ을 고치지 않은 것). 필자처럼 보이고 판독 오류도 1.5배로 옮기면 22.3%까지 내려갔지만, '족'과 '조'의
+  ㅈ이 다시 ㄱ처럼 보였습니다. 2배, 3배로 더 옮겨도 판독률은 그대로였습니다.
 
 ## 써 보기
 
@@ -131,12 +143,17 @@ PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python pengpt.py train $COMMON 
 python -m tools.hangul_print --random 30000                      # 사람다운 합성 필체(--human 1)
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python pengpt.py train $COMMON --steps 6000 --init out/ko6/last.pt \
   --dataset data/korean3.hand.parquet:1.378,data/rmpp.hand.parquet:3,data/print.hand.parquet:0.4 --out_dir out/ko16  # 약 18분
-python -m tools.pack --checkpoint out/ko16/last.pt --out hand_ko.npz --bits 8 --layout data/korean_layout.json --writer ko --neat 0.6
+python -m tools.neat clear                                       # data/korean6.hand.parquet, data/korean6.fixj.hand.parquet
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python pengpt.py train $COMMON --steps 6000 --init out/ko6/last.pt \
+  --dataset data/korean6.hand.parquet:1.378,data/korean6.fixj.hand.parquet:5,data/rmpp.hand.parquet:3,data/print.hand.parquet:0.4 \
+  --out_dir out/ko18                                             # 약 16분
+python -m tools.pack --checkpoint out/ko18/last.pt --out hand_ko.npz --bits 8 --layout data/korean_layout.json --writer ko \
+  --toward ko_clear:1.5 --neat 0.35
 python web/words.py bundle --hand hand_ko.npz --sketch "" --words "" --out web/pengpt.npz
-python -m tools.korean legible --checkpoints out/ko16/last.pt --temperatures 0.3 --top_k 3             # 판독률
-python -m tools.korean legible --unseen --checkpoints out/ko16/last.pt --temperatures 0.3 --top_k 3
-python -m tools.korean legible --single --n 400 --checkpoints out/ko16/last.pt --temperatures 0.15     # 한 글자씩
-python -m tools.korean sample --checkpoint out/ko9/last.pt,out/ko12/last.pt,out/ko16/last.pt --neat 0,0.6,0.6 --writer ko \
+python -m tools.korean legible --checkpoints out/ko18/last.pt --temperatures 0.3 --top_k 3             # 판독률
+python -m tools.korean legible --unseen --checkpoints out/ko18/last.pt --temperatures 0.3 --top_k 3
+python -m tools.korean legible --single --n 400 --checkpoints out/ko18/last.pt --temperatures 0.15     # 한 글자씩
+python -m tools.korean sample --checkpoint out/ko9/last.pt,out/ko16/last.pt,out/ko18/last.pt --neat 0,0.6,0.35 --toward ,,ko_clear:1.5 --writer ko \
   --text "가족과 민족, 조선을 좋아하는 존재|주말에 좀 쉬자" --temperatures 0.15 --layout data/korean_layout.json --out static/ko_neat.png
 ```
 
@@ -145,7 +162,8 @@ python -m tools.korean sample --checkpoint out/ko9/last.pt,out/ko12/last.pt,out/
 ## 한계
 
 - 실제 한국어 필체는 사실상 한 사람(흘림이 섞인 반흘림체)입니다. 합성 필체는 규칙으로 만든 것이라 사람 손글씨보다 반듯합니다.
-- `ko_neat`는 읽기 쉬운 대신 필자의 글씨보다 반듯합니다. 필자의 흘림까지 보고 싶으면 필체 목록에서 `ko`를 고르면 됩니다.
+- `ko_neat`는 필자의 글씨보다 조금 또렷하지만 흘림은 남아 있어서, 문장에 따라 '에'가 '네'처럼 보이기도 합니다. 필자 그대로의 글씨는
+  필체 목록의 `ko`, 필자가 또박또박 쓴 글씨는 `ko_clear`입니다.
 - 영어 필체 1,192개도 그대로 들어 있지만, 이 필체들로 쓴 한국어는 모양이 덜 잡힙니다.
 - EasyOCR은 실제 손글씨도 37%를 틀리게 읽을 만큼 엄격하지 않은 잣대라, 모델끼리의 1~2%p 차이는 잡음일 수 있습니다.
 

@@ -63,7 +63,7 @@ def with_plan(model, mats, plan):
     return saved
 
 
-def pack(checkpoint, out, bits=7.0, passes=24, compare=False, space=None, layout=None, writer=None, neat=0.0):
+def pack(checkpoint, out, bits=7.0, passes=24, compare=False, space=None, layout=None, writer=None, neat=0.0, toward=""):
     device = P.resolve_device("auto")
     model, _, cfg, ckpt = P.load_for_sampling(checkpoint, device)
     test = P.create_datasets(cfg, merges=ckpt["merges"], sources=ckpt["sources"])[1]
@@ -86,7 +86,7 @@ def pack(checkpoint, out, bits=7.0, passes=24, compare=False, space=None, layout
     total = sum(p.numel() for p in mats.values())
     share = {b: sum(p.numel() for n, p in mats.items() if plan[n] == b) / total for b in TIERS}
     print("matrices by bits: " + ", ".join(f"{b}: {share[b]:.0%}" for b in TIERS))
-    pen.export(checkpoint, out, plan, space, layout, writer, neat)
+    pen.export(checkpoint, out, plan, space, layout, writer, neat, toward)
     print(f"{out}: {os.path.getsize(out) / 1e6:.1f} MB")
     return plan
 
@@ -137,6 +137,8 @@ def main():
     p.add_argument("--writer", default="", help="the hand the page opens on, kept in the packed file; sam, or the first, when not given")
     p.add_argument("--neat", type=float, default=0.0, help="also pack --writer with this share of the print hands' mean style mixed in, "
                    "as <writer>_neat, and open the page on it: the letters keep the print hands' shapes, the hand stays the writer's")
+    p.add_argument("--toward", default="", help="name:reach; also move --writer reach times the way to that writer's style (past it when "
+                   "over 1), with --neat as well when given, and pack it as <writer>_neat; ko_clear:1.5 for ko18")
     p.add_argument("--compare", action="store_true", help="also score the same number of bits for every matrix")
     p.add_argument("--anonymous", action="store_true", help="give the writers five-character ids for names, in a shuffled order")
     p.add_argument("--keep", default="", help="with --anonymous, writers that keep their names, separated by commas")
@@ -146,7 +148,7 @@ def main():
     if args.publish:
         return publish(args.checkpoint, args.publish, args.anonymous, args.keep.split(","))
     import json
-    pack(args.checkpoint, args.out, args.bits, args.passes, args.compare, args.space, json.load(open(args.layout)) if args.layout else None, args.writer, args.neat)
+    pack(args.checkpoint, args.out, args.bits, args.passes, args.compare, args.space, json.load(open(args.layout)) if args.layout else None, args.writer, args.neat, args.toward)
     if args.anonymous:
         anonymous(args.out, args.keep.split(","))
 

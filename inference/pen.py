@@ -127,18 +127,32 @@ def curves(points, grid):
     return out
 
 
-def export(checkpoint, out, bits=8, space=None, layout=None, writer=None, neat=0.0):
-    """neat: also keep the writer's style with this share of the print hands' mean style mixed in, as writer_neat, and open on it."""
+def blend(e, sources, writer, neat=0.0, toward=""):
+    """The writer's row of the style table e, moved reach times the way to another style (toward = "name:reach"; past it when reach
+    is over 1) and neat of the way to the print hands' mean style."""
+    w = e[sources.index(writer)]
+    v = w * 1.0
+    if toward:
+        name, reach = toward.split(":")
+        assert name in sources, f"no writer {name} to move {writer} toward"
+        v = v + float(reach) * (e[sources.index(name)] - w)
+    if neat:
+        prints = [i for i, s in enumerate(sources) if s.startswith("print")]
+        assert prints, "no print hands to mix in"
+        v = v + neat * (e[prints].mean(0) - w)
+    return v
+
+
+def export(checkpoint, out, bits=8, space=None, layout=None, writer=None, neat=0.0, toward=""):
+    """neat, toward: also keep the writer's style moved as blend moves it, as writer_neat, and open on it."""
     import torch
     c = torch.load(checkpoint, map_location="cpu", weights_only=True)
     m, d = c["model_config"], c["data_config"]
     sources = list(c.get("sources", c.get("writers")))
-    if neat:
-        assert writer in sources, f"--neat mixes the print hands into --writer; no writer {writer} in {checkpoint}"
+    if neat or toward:
+        assert writer in sources, f"--neat and --toward move --writer; no writer {writer} in {checkpoint}"
         e = c["model"]["source_emb.weight"]
-        prints = [i for i, s in enumerate(sources) if s.startswith("print")]
-        assert prints, f"no print hands in {checkpoint} to mix in"
-        c["model"]["source_emb.weight"] = torch.cat([e, ((1 - neat) * e[sources.index(writer)] + neat * e[prints].mean(0))[None]])
+        c["model"]["source_emb.weight"] = torch.cat([e, blend(e, sources, writer, neat, toward)[None]])
         sources.append(f"{writer}_neat")
         writer = sources[-1]
     assert DIRECTIONS.tolist() == c["model"]["pen_deltas"][:8].tolist()

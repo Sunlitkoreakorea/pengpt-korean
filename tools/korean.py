@@ -401,14 +401,17 @@ def sample(args):
     neats = [float(v) for v in args.neat.split(",")] if args.neat else [0.0]
     neats = neats * len(paths) if len(neats) == 1 else neats
     assert len(neats) == len(paths), "--neat takes one share, or one for each checkpoint"
-    for i, (path, neat) in enumerate(zip(paths, neats)):
+    towards = args.toward.split(",") if args.toward else [""]
+    towards = towards * len(paths) if len(towards) == 1 else towards
+    assert len(towards) == len(paths), "--toward takes one, or one for each checkpoint"
+    for i, (path, neat, toward) in enumerate(zip(paths, neats, towards)):
         model, data, cfg, ckpt = P.load_for_sampling(path, P.resolve_device("auto"))
         model.eval()
-        name = os.path.basename(os.path.dirname(path)) + (f", {neat:.0%} print" if neat else "")
-        if neat:  # as tools/pack.py --neat packs it: the print hands' mean style mixed into the writer's
+        name = os.path.basename(os.path.dirname(path)) + (f", toward {toward}" if toward else "") + (f", {neat:.0%} print" if neat else "")
+        if neat or toward:  # as tools/pack.py --neat and --toward pack it
+            from inference.pen import blend
             E = model.source_emb.weight.data
-            prints = [P.source_id(data, s) for s in data.sources if s.startswith("print")]
-            E[P.source_id(data, args.writer)] = (1 - neat) * E[P.source_id(data, args.writer)] + neat * E[prints].mean(0)
+            E[P.source_id(data, args.writer)] = blend(E, list(data.sources), args.writer, neat, toward)
         for k, (text, where, t) in enumerate(rows):
             if where != i:
                 continue
@@ -529,6 +532,7 @@ def main():
     q.add_argument("--top_k", type=int, default=0)
     q.add_argument("--guidance", type=float, default=None, help="for a model trained with --label_drop; 2 when not given")
     q.add_argument("--neat", default="", help="share of the print hands' mean style mixed into --writer, as tools/pack.py --neat; one, or one for each checkpoint")
+    q.add_argument("--toward", default="", help="name:reach, as tools/pack.py --toward; one, or one for each checkpoint (empty for none)")
     q.add_argument("--out", default="out/ko_samples.png")
     s_ = sub.add_parser("layout")
     s_.add_argument("--src", default="data/raw_ko/recordings.parquet")
